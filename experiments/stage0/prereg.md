@@ -2379,3 +2379,46 @@ If the smoke changes anything here, a note under this amendment says what, befor
 - **Fixed owners, not the shipped behavior.** As shipped, the participants can transfer and assign. This measures the context mechanism on planned switches.
   - How the library behaves with those tools on is Amendment 24's reading: +2.3 points [−10.3, +14.5] against `A4`, with transfers that moved most of some sessions' cloud turns to the edge.
 - **Privacy, latency and other configurations are not measured.** As in Amendment 23, this is one local model, one 8K window and one cloud model, on a backend that is not the Platform API, and this machine is not an edge device.
+
+### Freeze note
+
+Written at 23:45 on 2026-11-30 (UTC−5), before any model has seen a task.
+
+**The third long set is frozen** at `9d704ce38ebc2dd226083e33d4e0137e772353d20d8690ec82178489fa7daa26`.
+- **Size and shape:** 12 tasks, four from each author. They have 24 to 32 turns, 11 to 20 switches, 11 to 16 cloud turns and 12 to 18 local turns, 7 to 9 carries and 30 to 47 hidden tests. With every carry forgotten, a task's solution scores 0.37 to 0.60.
+- **Tests:** every task passes the rule tests in `s2_test.go`, including that forgetting a carry fails its tests. The whole `s2` suite passes on this commit. `TestLong3IsFrozen` pins the count and the hash. No task went back to its author.
+- **The tasks:**
+  - **Author A** (public services, education and nonprofits): `s2-long3-a01-fare-capping`, `a02-board-election`, `a03-course-registration`, `a04-animal-shelter`.
+  - **Author B** (media, documents and text tools): `s2-long3-b01-citations`, `b02-translation-catalog`, `b03-photo-library`, `b04-print-imposition`.
+  - **Author C** (transport, logistics and field operations): `s2-long3-c01-ferry-deck`, `c02-driver-logbook`, `c03-toll-billing`, `c04-outage-crews`.
+- **The briefs** are in `experiments/stage0/long3-briefs.md`. No clarification was sent.
+
+**Timing.**
+- This amendment was committed at 22:09:23 (`ca9c715`).
+- The briefs went out at 22:10. Each author's first tool call is at 22:11.
+- The first task file in a worktree dates from 22:28:13, and the last from 23:24:16.
+- The maintainer read neither the drafts nor the task files before the freeze. The editor's diagnostics did show some of the drafts' file and type names in the maintainer's session, and the authors' reports describe their carries. Both came after the plan above was set.
+
+**What each author reports having seen,** beyond the exposures listed above:
+- **Author A.**
+  - Listings of `s2/`, one through a `gofmt -l` over the folder. They showed file names, among them the earlier sets' and the other authors' registration files. A opened none of them.
+  - A wrote its last full test log one level above its worktree, then read and deleted it. It also created and deleted an empty file in the shell's temporary folder.
+- **Author B.**
+  - Listings of `s2/` with the earlier sets' files and the other authors' files filtered out.
+  - A few `grep` lines from `corpus/cbench.go` and its test, while looking up a type.
+- **Author C.**
+  - A listing of `s2/`, which showed the earlier sets' file names.
+  - The byte counts of the other two authors' registration files, 100 bytes each, which is their empty starting state.
+  - One command that would have printed those two files. The session's permission check refused it, and nothing was shown.
+  - A `grep` for test function names over the test files, with the earlier sets' and the other authors' matches filtered out.
+- **All three** saw the session's working directory move to C's worktree near the end. A and B ran nothing there.
+
+**Path audit.** The maintainer scanned the authors' full transcripts:
+- every tool call, for a path outside the author's own worktree, a forbidden file name or a command that reads history;
+- every tool result, for a forbidden file name.
+
+It found nothing beyond the reports above, with two additions:
+- C also created an empty file in the shell's temporary folder, as A did. Neither file remains.
+- C read the output file of its own background test run, in the session's task folder.
+
+No tool result shows a line from a forbidden file. None of this shows how a task is scored.

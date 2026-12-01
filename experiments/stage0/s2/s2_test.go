@@ -167,6 +167,19 @@ func TestLong2IsFrozen(t *testing.T) {
 	}
 }
 
+// frozenLong3Hash is the third long set as Amendment 26's freeze note froze it, before any
+// model saw a task.
+const frozenLong3Hash = "9d704ce38ebc2dd226083e33d4e0137e772353d20d8690ec82178489fa7daa26"
+
+func TestLong3IsFrozen(t *testing.T) {
+	if n := len(Long3()); n != 12 {
+		t.Errorf("%d tasks in the third long set", n)
+	}
+	if got := Long3Hash(); got != frozenLong3Hash {
+		t.Errorf("Long3Hash = %s, frozen at %s", got, frozenLong3Hash)
+	}
+}
+
 func TestTaskSet(t *testing.T) {
 	if n := len(Tasks()); n != 15 {
 		t.Fatalf("%d tuning tasks", n)
