@@ -91,11 +91,6 @@ const threadBriefRunes = 8000
 const threadWorkspaceNote = `[Shared workspace]
 The other participant and you share one workspace. Read the workspace files to see their current state.`
 
-// transferInvite is the sentence of participant.SystemPromptSection that invites a
-// transfer. With fixed owners the participants have no transfer tool, so their prompts
-// leave it out.
-const transferInvite = " Hand the conversation over with transfer when another participant is better placed to continue."
-
 // threadTools are the thread tools a participant in zone z gets. Nil keeps the package's
 // defaults. With fixed owners it is the defaults without the tools that move work to the
 // other side: transfer hands the foreground over, assign_task starts a background task
@@ -111,16 +106,11 @@ func threadTools(z thread.Zone) []string {
 	return []string{mtpart.ToolPublishArtifact, mtpart.ToolThreadRead}
 }
 
-// threadPromptSection is the participant section of d's system prompt.
-func threadPromptSection(d thread.Descriptor, all []thread.Descriptor) (string, error) { //nolint:gocritic // as participant.SystemPromptSection
-	s := mtpart.SystemPromptSection(d, all)
-	if !fixedOwners {
-		return s, nil
-	}
-	if !strings.Contains(s, transferInvite) {
-		return "", fmt.Errorf("the participant prompt of %s no longer holds the transfer sentence fixed owners remove", d.Name)
-	}
-	return strings.Replace(s, transferInvite, "", 1), nil
+// threadPromptSection is the participant section of d's system prompt: the package's
+// section for a participant prepared with the tools threadTools gives it, so with fixed
+// owners it leaves out the transfer invite.
+func threadPromptSection(d thread.Descriptor, all []thread.Descriptor) string { //nolint:gocritic // as participant.SystemPromptSection
+	return mtpart.PrepareOptions{Tools: threadTools(d.Zone)}.SystemPromptSection(d, all)
 }
 
 // roleClassifier labels the router's classifier calls in the ledger, and roleThreadFork
@@ -246,11 +236,7 @@ func newThreadArm(ctx context.Context, arm string, run *sessionRun) (*threadArm,
 	descs := []thread.Descriptor{edgeDesc, cloudDesc}
 	prompts := map[string]string{}
 	for _, d := range descs {
-		section, err := threadPromptSection(d, descs)
-		if err != nil {
-			return nil, err
-		}
-		prompts[d.Name] = run.system + "\n\n" + threadWorkspaceNote + "\n\n" + section
+		prompts[d.Name] = run.system + "\n\n" + threadWorkspaceNote + "\n\n" + threadPromptSection(d, descs)
 	}
 	prompt := func(d thread.Descriptor) string { return prompts[d.Name] }
 	base := func(state *agent.AgentState, tk *tool.Toolkit) []agent.AgentOption {

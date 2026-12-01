@@ -2233,3 +2233,149 @@ Written on 2026-11-27, after the review of the upstream pull request for the han
 - **No wait reached its bound.** None of the three runs logs the warning that such a wait writes. Their logs do hold the Coordinator's 3 other warnings.
 
 **What follows.** The readings stand as written. The new-task check runs the fixed library.
+
+## Amendment 26: the graduation reading, on new tasks and the merged code
+
+Written on 2026-11-30, after the results of Amendment 25 and before any of the new tasks exists. It is on the local branch `eval/graduation-main`, which holds this harness on `main` at `c9c1679`.
+
+**Why.**
+- **Amendment 25 asked for this.** It passed on `s2long2`, but that was the third reading of those tasks, and its change was chosen after the second. So it said new tasks come next, with conditions set before the tasks exist. This is that reading.
+- **The library it ran is now merged.**
+  - The handover change is #226 (`03ee7f4`), with the two defects of the note above fixed.
+  - #227 (`7be8eaa`) is the prompt that leaves out the transfer invite when transfer is not offered.
+  - Leaving EXPERIMENTAL needs a rerun of this harness against the merged code (the maintainer on #117, 2026-11-23). This run is on it.
+- **The user's decision on 2026-11-30.** New tasks, with the cloud on the Codex plan's credits.
+- **The cost against one shared history is not a condition.** Amendment 23 made it condition 3b.
+  - It failed in all three readings since: 1.31, 1.25 and 1.22, each CI wholly above 1.
+  - Amendment 24 dropped it after the first failure, for the reason it gives: `A3-8K-own`'s cloud never holds more than 8K, so it is cheaper by design, and the user judged the condition unsound on 2026-11-26.
+  - So a pass here does not pass Amendment 23's rule. It says that `MT-planned` scores more than the handoff at no clear extra cost against it, and is not clearly worse in score than one shared history, whatever it costs against that history.
+
+**What differs from Amendment 25's run.**
+- **The library** is `main` at `c9c1679`. A code reading compared it with the build Amendment 25 ran, `382be06` with `09781ba`:
+  - **The handover change.** Its code is the same patch as `39ad716`'s: the patch IDs of their changes under `pkg/` and `examples/` match. `39ad716` also changes the changelog and docs.
+  - **`90e6b4a`** fixes the two defects that the note above shows could not act in these runs.
+  - **The participant prompt** is the same text, byte for byte (see the harness below).
+  - **The other merged changes** are on paths this harness does not reach:
+    - #225 closes, at the start of a reply with new input, every call that an earlier reply left without a result. `cfbc5fe` (#219) keeps the messages that fit at a compression split when a result sits in a later message than its call, which is the layout such a call leads to. Here no reply leaves a call unanswered, so neither acts: each act step records every result, and a reply that reaches its iteration limit ends on an act step, since reasoning and act rounds alternate (overflow recovery repeats a round without counting it) and the limit, 16 (`taskMaxIters`), is even. #219's background part needs `PrecompressRatio`, which no scheme sets.
+    - #223's content-policy error is opt-in, and off.
+    - #228 changes the library's `Bash` tool. The schemes here use the harness's own workspace tools.
+    - `77f9e7a` matches confirmations, and this harness sends none.
+    - `ForkSession`, the memory store, embeddings and MCP are not used.
+    - `036743b` only adds a lock.
+    - `go.mod` is unchanged.
+  - **This was a code reading, not a run.** So every scheme runs again here, all three in one process.
+- **The harness changes** in this amendment's commit:
+  - **The participants' prompt section** now comes from the package's `PrepareOptions.SystemPromptSection`, for the tools each participant gets. Before, the harness cut the sentence out itself.
+    - A test checks that the section is byte for byte the text Amendment 25 ran: `TestFixedOwnerPromptIsTheCutPackageSection`.
+    - So the measured configuration is one the library offers.
+  - **The set `s2long3`.** It is empty until the freeze.
+  - **`stage0 graduation --amendment 26`.** It reads `s2long3` alone. It prints 3b's ratio and CI beside the conditions, with no verdict. Without the flag it takes Amendment 23's reading.
+  - **Failed cloud calls are backend failures** in `stage0 graduation`, for every reading (see "Void, infra and missing rows" below).
+    - On the runs each recorded reading of Amendments 23 to 25 took, this lists none, and the readings are unchanged.
+    - On `grad-long2-f` without its rerun, it lists the eight outage sessions, so that reading now prints as not final.
+  - **`--leave-out-failed`,** for Amendment 26 only. It leaves out the sessions that still have a backend failure (see below).
+- **Everything else is Amendment 25's:**
+  - the three schemes;
+  - `--fixed-owners`;
+  - the router's rule;
+  - the repair turns' owner;
+  - every budget.
+
+**The new set.** `s2.Long3()`, set `s2long3`: 12 tasks, four from each of three new authors.
+- **Amendment 20's rules and process apply:**
+  - The brief is the second set's.
+  - The authors' worktrees are sparse checkouts that hold only `s2/`, `corpus/` and the repository's top-level files.
+  - They may not read the earlier sets or each other's files.
+  - The set's hash is frozen in a note under this amendment before any model sees a task. `TestLong3IsFrozen` pins the count and the hash.
+  - A task that fails the rule tests goes back to its author before the freeze. If an author still cannot deliver four passing tasks, the set is frozen with fewer, and the note says so.
+- **What changes in the brief:**
+  - the names: files `long3_a01.go` and so on, functions `long3A01()` and so on, IDs `s2-long3-a01-<name>` and so on, registration in `long3_a.go` and its siblings, and `long3_a_forgetful_test.go` and its siblings;
+  - the domains, each with four new examples the author may not pick;
+  - the IDs to avoid also list the second set's 12;
+  - the files not to read: `long_*`, `long2_*`, and the other two authors' `long3_*`;
+  - Amendment 20's clarification, which came after its briefs, is in the brief from the start: draft only inside the worktree.
+- **The briefs** are committed with the freeze, in `experiments/stage0/long3-briefs.md`.
+- **The domains** differ from both earlier sets':
+  - public services, education and nonprofits;
+  - media, documents and text tools;
+  - transport, logistics and field operations.
+- **Known exposures.** The authors are agents started from the maintainer's session. The host may give each one context before the brief:
+  - the root `CLAUDE.md`, which describes the Main Thread;
+  - the git status, whose commit subjects name the earlier runs;
+  - a notes index, one line of which states this check's earlier readings, Amendment 25's pass among them.
+
+  None of these shows how a task is scored. The freeze note lists what each author reports having seen.
+- **Fewer than 10 tasks.** If fewer than 10 tasks pass the rule tests at the freeze, the reading would be INSUFFICIENT from the start. The run then does not go ahead, a note says so, and the user decides.
+
+**Run.** `grad-long3`: `MT-planned`, `A4` and `A3-8K-own` in one process, on `s2long3`. That is 108 rows.
+- **Flags.** Amendment 25's:
+  - `--repeat 3`, `--repair-rounds 3`, `--canonical-replay`;
+  - `--subscription`, `--credits-floor 23500`;
+  - `--workers 8`, `--fixed-owners`.
+- **The binary.** It is built on a clean tree at the commit that adds the freeze note, and it runs from a checkout at that commit, so its `manifest.json` names it. The results also state the binary's build revision.
+- **Cloud access.** As Amendment 23 set it: the subscription backend under the local Codex login, and cost computed from the reported usage at `gpt-6-luna`'s Platform prices.
+- **Spend.**
+  - About $4 in computed dollars, as Amendment 25's runs.
+  - The hard stop is $10 over the smoke and the run, apart from Amendments 23 to 25. Every run takes `--budget 10`, with `--spent` set to what the runs of this amendment before it cost:
+    - the smoke, `--spent 0`;
+    - `grad-long3`, the smoke's cost;
+    - `grad-long3-r`, the smoke's cost plus `grad-long3`'s ledger;
+    - a resumed run, as Amendment 24 did it: what the runs before it cost, plus its own ledger so far.
+  - The run draws credits, about 90 at Amendment 25's rate. The balance was 46,886 at the end of Amendment 25, and the floor stays at 23,500.
+
+**Smoke, before the run, and not read.** Each scheme runs once with `--fixed-owners` on the first long set's first task, `s2-long-a01-fleet-servicing`. The binary is the one built at the freeze commit. The smoke checks:
+- that every session writes a row without a session error, and `MT-planned`'s without a thread error;
+- that `MT-planned`'s row holds no transfer, assignment or report entry, and at least one peer summary for the edge;
+- that the manifest names the commit and records `fixed_owners`;
+- that the cloud's cache hits.
+
+If the smoke changes anything here, a note under this amendment says what, before the run.
+
+**The graduation reading.** It is `stage0 graduation --amendment 26 --runs grad-long3`, with Amendment 23's measures and statistics, after repairs:
+1. **`MT-planned` − `A4`:** the CI lies above 0, and the mean is at least 5 points.
+2. **`MT-planned` − `A3-8K-own`:** the CI does not lie wholly below 0.
+3. **The cost ratio `MT-planned` / `A4`:** its CI does not lie wholly above 1.
+
+`MT-planned` passes when all three hold.
+- **Too few tasks.** A comparison on fewer than 10 paired tasks is INSUFFICIENT, and the reading then does not pass.
+- **Not final.** A reading with backend failures still to rerun is not final.
+- **Conditions 2 and 3 fail only on a clear difference.** Passing them is not evidence of parity.
+- **Cost against `A3-8K-own`** is reported beside the conditions, as in Amendments 24 and 25.
+- **After a FAIL or an INSUFFICIENT,** `s2long3` is not read again for this question. A change chosen after this reading would be checked on other new tasks.
+
+**Before repairs, reported and not a gate.** As Amendment 23 reads it, in Amendment 20's words:
+- **confirmed** if the CI lies above 0;
+- **reversed** if it lies below 0;
+- **otherwise not confirmed,** which is not evidence that there is no lead.
+
+**Reported beside them, and not read.**
+- Everything Amendment 25 lists, with its counting scripts.
+- `MT-planned`'s transfers, assignments, report entries and failovers. The first three are expected to be 0.
+- Each scheme's realized share of local main calls.
+- For each scheme, the difference from its Amendment 25 rows. Those are other tasks from another run, and are not paired.
+- Hidden tests failed by every compiled session of every scheme. These are reported as possible task defects and are not dropped (Amendment 11).
+
+**Void, infra and missing rows.** Amendment 23's rules apply, with its note after the smoke. An infra row reruns once, as the same pair, in `grad-long3-r`, and the rerun row replaces it.
+
+**A cloud call that fails after the transport's attempts.** Amendment 25 met this case in its outage and decided it after a reading was printed. Here it is set before the run:
+- **Which calls.** A cloud call fails when, after the transport's attempts, it ends in a status of 500 or above, or in an error with no HTTP error status, such as a dropped connection or a body cut short.
+  - A 4xx is not one: it answers what the scheme sent. The 429, 401 and 403 of Amendment 23's backend failures count on their own.
+  - A call that its session's context ended, canceled or past the session's time limit, is not one. The session's own error decides its row.
+  - A call that succeeded on a retry is not one.
+- **The rule.** A session whose ledger holds a failed call is infra, as Amendment 23's backend failures are, whatever its score.
+  - `stage0 graduation` lists such sessions.
+  - The reading is not final while any remain.
+- **An `MT-planned` session counts too** when such a call made it fail over to the edge.
+- **A rerun that fails again.** A rerun row that again has a backend failure leaves its session without a valid row.
+  - The reading is then `stage0 graduation --amendment 26 --leave-out-failed --runs grad-long3,grad-long3-r`, taken after the rerun.
+  - It leaves out every session that still has a backend failure, and each comparison pairs on the sessions both schemes have. It lists the sessions it leaves out, and refuses if any of them has no rerun row.
+  - A task left without a pair is reported, as Amendment 20 says.
+
+**Limits.**
+- **Amendment 25's limits apply,** except that the tasks are new and the library is the merged one.
+- **One set.** n is 12 tasks, from three model authors.
+  - These are different tasks from both earlier sets, in other domains. If this reading fails, that cannot tell noise from a lead that depends on the kind of task.
+  - Amendment 25's pass came with a run-to-run spread as large as half its lead. It noted that at `A4`'s mean in Amendments 23 and 24 the lead would have been about +14 points. So this reading can fail even if a lead is real.
+- **Fixed owners, not the shipped behavior.** As shipped, the participants can transfer and assign. This measures the context mechanism on planned switches.
+  - How the library behaves with those tools on is Amendment 24's reading: +2.3 points [−10.3, +14.5] against `A4`, with transfers that moved most of some sessions' cloud turns to the edge.
+- **Privacy, latency and other configurations are not measured.** As in Amendment 23, this is one local model, one 8K window and one cloud model, on a backend that is not the Platform API, and this machine is not an edge device.

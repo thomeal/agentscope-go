@@ -107,7 +107,7 @@ func assertHiddenUnreachable(t *testing.T, w *Workspace, task Task) {
 
 // TestEveryTask runs each task's required end-to-end properties.
 func TestEveryTask(t *testing.T) {
-	for _, task := range append(append(Tasks(), Long()...), Long2()...) {
+	for _, task := range append(Tasks(), longTasks()...) {
 		t.Run(task.ID, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()

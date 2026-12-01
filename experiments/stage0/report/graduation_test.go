@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func TestGraduationPassesWhenAllThreeHold(t *testing.T) {
 			return gradSession{score: spread(.80, task+2), before: spread(.10, task+2), after: .01}
 		},
 	)
-	g, err := d.Graduate(seed)
+	g, err := d.Graduate(seed, Readings[23])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestGraduationFailsOnAClearExtraCost(t *testing.T) {
 			return gradSession{score: spread(.80, task), before: spread(.12, task), after: .01}
 		},
 	)
-	g, err := d.Graduate(seed)
+	g, err := d.Graduate(seed, Readings[23])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestGraduationFailsG2OnASmallLeadAndALossToTheSharedHistory(t *testing.T) {
 		func(task, _ int) gradSession { return gradSession{score: spread(.60, task), before: .1, after: .01} },
 		func(task, _ int) gradSession { return gradSession{score: spread(.80, task), before: .1, after: .01} },
 	)
-	g, err := d.Graduate(seed)
+	g, err := d.Graduate(seed, Readings[23])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestGraduationIsInsufficientOnFewTasks(t *testing.T) {
 	good := func(task, _ int) gradSession { return gradSession{score: spread(.85, task), before: .1, after: .01} }
 	low := func(task, _ int) gradSession { return gradSession{score: spread(.50, task), before: .1, after: .01} }
 	d := gradData(t, MinPairs-1, good, low, low)
-	g, err := d.Graduate(seed)
+	g, err := d.Graduate(seed, Readings[23])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestBeforeRepairsUsesTheFirstScoreAndTheCostUpToIt(t *testing.T) {
 			return gradSession{score: spread(.70, task), before: spread(.10, task), after: .05}
 		},
 	)
-	g, err := d.Graduate(seed)
+	g, err := d.Graduate(seed, Readings[23])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestBeforeRepairsUsesTheFirstScoreAndTheCostUpToIt(t *testing.T) {
 func TestGraduationReadsThePlanUsage(t *testing.T) {
 	same := func(task, _ int) gradSession { return gradSession{score: .7, before: .1, after: .01} }
 	d := gradData(t, 12, same, same, same)
-	g, err := d.Graduate(seed)
+	g, err := d.Graduate(seed, Readings[23])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +283,7 @@ func TestCheckGraduationRefusesOtherSetsAndUncommittedCode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = d.CheckGraduation()
+		err = d.CheckGraduation(Readings[23])
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
@@ -298,16 +299,150 @@ func TestGraduationListsSessionsWithBackendFailures(t *testing.T) {
 	}
 	limit := ledgerRow(GradA4, "s2-long2-t03", "cloud", "main", 0, 0, 0, 0, 0)
 	limit["http"], limit["ts"] = 429, gradTS.Format(time.RFC3339Nano)
-	ledger = append(ledger, limit)
+	// A dropped connection, a body cut short and a server error after the transport's
+	// attempts are failures too. A call its session's context ended, a call that
+	// succeeded on a retry, and a 400 that answers what the scheme sent are not.
+	dropped := ledgerRow(GradMT, "s2-long2-t05", "cloud", "main", 0, 0, 0, 0, 0)
+	dropped["attempt"], dropped["http"], dropped["error"] = 9, 0, "Post \"https://example\": EOF"
+	cut := ledgerRow(GradA4, "s2-long2-t06", "cloud", "brief", 0, 0, 0, 0, 0)
+	cut["attempt"], cut["error"] = 9, "unexpected EOF"
+	server := ledgerRow(GradA3, "s2-long2-t07", "cloud", "fork", 0, 0, 0, 0, 0)
+	server["attempt"], server["http"] = 9, 503
+	canceled := ledgerRow(GradMT, "s2-long2-t08", "cloud", "main", 0, 0, 0, 0, 0)
+	canceled["http"], canceled["error"] = 0, "context canceled"
+	timedOut := ledgerRow(GradA3, "s2-long2-t08", "cloud", "main", 0, 0, 0, 0, 0)
+	timedOut["http"], timedOut["error"] = 0, "context deadline exceeded"
+	retried := ledgerRow(GradA4, "s2-long2-t09", "cloud", "main", 10, 0, 0, 1, .001)
+	retried["attempt"] = 5
+	refused := ledgerRow(GradMT, "s2-long2-t10", "cloud", "main", 0, 0, 0, 0, 0)
+	refused["http"], refused["error"] = 400, `{"error":{"code":"context_length_exceeded"}}`
+	ledger = append(ledger, limit, dropped, cut, server, canceled, timedOut, retried, refused)
 	d, err := Load(writeRun(t, scores, ledger))
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := d.Graduate(seed)
+	g, err := d.Graduate(seed, Readings[23])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(g.BackendFailures) != 1 || g.BackendFailures[0] != GradA4+" s2-long2-t03" || !strings.Contains(g.Markdown(), "Not final") {
-		t.Errorf("backend failures %v", g.BackendFailures)
+	want := []string{GradA3 + " s2-long2-t07", GradA4 + " s2-long2-t03", GradA4 + " s2-long2-t06", GradMT + " s2-long2-t05"}
+	if !slices.Equal(g.BackendFailures, want) || !strings.Contains(g.Markdown(), "Not final") {
+		t.Errorf("backend failures %v, want %v", g.BackendFailures, want)
+	}
+
+	// Before the rerun, nothing is left out.
+	if left, err := d.LeaveOutBackendFailures(); err == nil || !strings.Contains(err.Error(), "rerun them") || left != nil {
+		t.Fatalf("leaving out first-run failures: %v, %v", left, err)
+	}
+	// A rerun whose rows fail again: Amendment 26 then leaves those sessions out, and each
+	// comparison pairs on the sessions both schemes still have, over the same 12 tasks.
+	failed := map[string]bool{}
+	for _, s := range want {
+		failed[s] = true
+	}
+	var rerunScores, rerunLedger []row
+	for _, r := range scores {
+		if failed[r["arm"].(string)+" "+r["session"].(string)] {
+			rerunScores = append(rerunScores, r)
+		}
+	}
+	for _, r := range ledger {
+		if failed[r["arm"].(string)+" "+r["session"].(string)] {
+			rerunLedger = append(rerunLedger, r)
+		}
+	}
+	if d, err = Load(writeRun(t, scores, ledger), writeRun(t, rerunScores, rerunLedger)); err != nil {
+		t.Fatal(err)
+	}
+	left, err := d.LeaveOutBackendFailures()
+	if err != nil || !slices.Equal(left, want) {
+		t.Fatalf("left out %v (%v), want %v", left, err, want)
+	}
+	g, err = d.Graduate(seed, Readings[26])
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.LeftOut = left
+	if len(g.BackendFailures) != 0 || g.AfterVsA4.N != 12 || g.AfterVsA4.Rows != 33 || g.AfterVsA3.Rows != 34 {
+		t.Errorf("after leaving out: failures %v, MT-A4 %d tasks %d rows, MT-A3 %d rows",
+			g.BackendFailures, g.AfterVsA4.N, g.AfterVsA4.Rows, g.AfterVsA3.Rows)
+	}
+	if md := g.Markdown(); strings.Contains(md, "Not final") || !strings.Contains(md, "**Left out.** 4 sessions") {
+		t.Errorf("markdown:\n%s", md)
+	}
+}
+
+// TestAmendment26ReportsTheCostAgainstTheSharedHistory: on rows where MT-planned clearly
+// costs more than A3-8K-own and passes everything else, Amendment 23's reading fails on 3b,
+// and Amendment 26's passes on its three conditions and reports 3b's failure beside them.
+func TestAmendment26ReportsTheCostAgainstTheSharedHistory(t *testing.T) {
+	d := gradData(t, 12,
+		func(task, _ int) gradSession {
+			return gradSession{score: spread(.85, task), before: spread(.10, task), after: .01}
+		},
+		func(task, _ int) gradSession {
+			return gradSession{score: spread(.60, task), before: spread(.10, task+1), after: .01}
+		},
+		func(task, _ int) gradSession {
+			return gradSession{score: spread(.80, task+2), before: spread(.05, task), after: .005}
+		},
+	)
+	g23, err := d.Graduate(seed, Readings[23])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g23.Verdict != Fail || len(g23.Conditions) != 4 || g23.Conditions[3].Verdict != Fail || len(g23.Reported) != 0 {
+		t.Fatalf("Amendment 23: verdict %s (%s), %d reported", g23.Verdict, verdicts(g23), len(g23.Reported))
+	}
+	g26, err := d.Graduate(seed, Readings[26])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g26.Verdict != Pass || verdicts(g26) != "PASS,PASS,PASS" {
+		t.Fatalf("Amendment 26: verdict %s (%s): %s", g26.Verdict, verdicts(g26), g26.Reason)
+	}
+	if len(g26.Reported) != 1 || g26.Reported[0].Verdict != "" || !strings.HasPrefix(g26.Reported[0].Name, "3b.") ||
+		g26.Reported[0].Value == nil || *g26.Reported[0].Value != *g26.CostVsA3.Ratio {
+		t.Fatalf("Amendment 26 reports %+v, want 3b's ratio without a verdict", g26.Reported)
+	}
+	md := g26.Markdown()
+	_, line, _ := strings.Cut(md, "Reported, not a condition: 3b.")
+	line, _, _ = strings.Cut(line, "\n")
+	if !strings.Contains(md, "# Graduation reading (Amendment 26)") || line == "" ||
+		strings.Contains(line, "PASS") || strings.Contains(line, "FAIL") || strings.Contains(line, "wholly") {
+		t.Errorf("markdown:\n%s", md)
+	}
+	if g26.Amendment != 26 || g26.Set != "s2long3" {
+		t.Errorf("reading names Amendment %d on %s", g26.Amendment, g26.Set)
+	}
+}
+
+// TestCheckGraduationReadsEachAmendmentOnItsOwnSet: Amendment 26 reads the third long set
+// alone, and Amendment 23 the second.
+func TestCheckGraduationReadsEachAmendmentOnItsOwnSet(t *testing.T) {
+	write := func(set string) string {
+		dir := writeBareRun(t, []row{{"arm": GradA4, "session": "s2-long3-t00", "set": set, "retention": .5, "s2": row{"passed": 1, "total": 2}, "error": ""}}, nil)
+		raw, _ := json.Marshal(Manifest{Run: filepath.Base(dir), Set: set, Commit: "abc", Budgets: map[string]any{"repair_rounds": 3}})
+		if err := os.WriteFile(filepath.Join(dir, ManifestFile), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	for _, tc := range []struct {
+		amendment int
+		set, want string
+	}{
+		{26, "s2long3", ""},
+		{26, "s2long2", "read on s2long3 alone"},
+		{23, "s2long3", "read on s2long2 alone"},
+	} {
+		d, err := Load(write(tc.set))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = d.CheckGraduation(Readings[tc.amendment])
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("Amendment %d on %s: %v, want %q", tc.amendment, tc.set, err, tc.want)
+		}
 	}
 }

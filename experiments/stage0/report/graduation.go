@@ -163,11 +163,17 @@ func ratioCI(a, b []float64, seed int64, resamples int) (lo, hi float64) {
 	return percentile(ratios, 0.025), percentile(ratios, 0.975)
 }
 
-// Graduation is Amendment 23's reading.
+// Graduation is a registered graduation reading (Readings).
 type Graduation struct {
+	Amendment  int         `json:"amendment"`
+	Set        string      `json:"set"`
 	Verdict    Verdict     `json:"verdict"`
 	Reason     string      `json:"reason"`
 	Conditions []Condition `json:"conditions"`
+	// Reported are readings beside the conditions, with no verdict.
+	Reported []Condition `json:"reported"`
+	// LeftOut are the sessions left out with LeaveOutBackendFailures.
+	LeftOut []string `json:"left_out"`
 
 	AfterVsA4  PairedResult `json:"after_vs_a4"`
 	AfterVsA3  PairedResult `json:"after_vs_a3"`
@@ -192,18 +198,20 @@ type Graduation struct {
 	// CreditsFallFrom is the first cloud row whose credit balance is below the run's first.
 	CreditsFallFrom *time.Time `json:"credits_fall_from"`
 	// BackendFailures are the scored sessions with a cloud call that ended in a 429, 401 or
-	// 403. They are infra (Amendment 23), and the reading is not final until they are rerun.
+	// 403 (Amendment 23), or failed after the transport's attempts (Amendment 26). They are
+	// infra, and the reading is not final until they are rerun.
 	BackendFailures []string `json:"backend_failures"`
 }
 
 // backendFailures lists, as "arm session", the scored sessions whose ledger holds a cloud
-// call that ended in a usage or rate limit or a rejected login.
+// call that ended in a usage or rate limit or a rejected login (Amendment 23), or that
+// failed after the transport's attempts (Amendment 26).
 func (d *Data) backendFailures() []string {
 	out := []string{}
 	for _, arm := range []string{GradMT, GradA4, GradA3} {
 		for session := range d.Scores[arm] {
 			for _, r := range d.Ledger[arm][session] {
-				if r.Side == sideCloud && (r.HTTP == 429 || r.HTTP == 401 || r.HTTP == 403) {
+				if r.Side == sideCloud && (r.HTTP == 429 || r.HTTP == 401 || r.HTTP == 403 || failedCall(&r)) {
 					out = append(out, arm+" "+session)
 					break
 				}
@@ -214,13 +222,66 @@ func (d *Data) backendFailures() []string {
 	return out
 }
 
-// GradSet is the frozen set the graduation reading is read on.
-const GradSet = "s2long2"
+// failedCall reports a call the transport gave up on: after the transport's attempts it
+// ended in a server error (500 or above), or in an error without an HTTP error status,
+// such as a dropped connection. A 4xx answers what the scheme sent, so it is not one; 429,
+// 401 and 403 count on their own (Amendment 23). Nor is a call that its session's context
+// ended, canceled or past the session's time limit: the session's own error decides its row.
+func failedCall(r *LedgerRow) bool {
+	if r.HTTP >= 500 {
+		return true
+	}
+	if r.HTTP >= 400 || r.Error == "" {
+		return false
+	}
+	return !strings.Contains(r.Error, "context canceled") && !strings.Contains(r.Error, "context deadline exceeded")
+}
 
-// CheckGraduation refuses runs the reading cannot pool: rows of another set, a run with no
-// manifest, a dirty or unknown commit, and whatever CheckPooling refuses (different code
-// or budgets among the runs).
-func (d *Data) CheckGraduation() error {
+// LeaveOutBackendFailures removes the scores of the sessions backendFailures lists and
+// returns them, so each comparison pairs on the sessions both schemes still have. It is
+// Amendment 26's rule for a session whose rerun row has a failed call again, so it is for
+// the reading after the rerun, with the rerun's run last. A listed session whose row comes
+// from the first run was not rerun, and the reading is refused.
+func (d *Data) LeaveOutBackendFailures() ([]string, error) {
+	out := d.backendFailures()
+	var notRerun []string
+	for _, s := range out {
+		arm, session, _ := strings.Cut(s, " ")
+		if d.scoreRun[sessionKey{arm, session}] == 0 {
+			notRerun = append(notRerun, s)
+		}
+	}
+	if len(notRerun) > 0 {
+		return nil, fmt.Errorf("report: %s have a backend failure in the first run's rows; rerun them before leaving any out", strings.Join(notRerun, "; "))
+	}
+	for _, s := range out {
+		arm, session, _ := strings.Cut(s, " ")
+		delete(d.Scores[arm], session)
+	}
+	return out, nil
+}
+
+// A Reading is one pre-registered graduation reading: the frozen set it is read on, and
+// whether MT-planned / A3-8K-own's cost (3b) is one of its conditions.
+type Reading struct {
+	Amendment int
+	Set       string
+	// CostVsA3 makes 3b a condition. Without it, 3b is reported beside the conditions.
+	CostVsA3 bool
+}
+
+// Readings are the registered readings: Amendment 23's on the second long set, and
+// Amendment 26's on the third, which reports 3b without reading it, as Amendments 24 and
+// 25 did.
+var Readings = map[int]Reading{
+	23: {Amendment: 23, Set: "s2long2", CostVsA3: true},
+	26: {Amendment: 26, Set: "s2long3"},
+}
+
+// CheckGraduation refuses runs the reading cannot pool: rows of a set other than rd's, a
+// run with no manifest, a dirty or unknown commit, and whatever CheckPooling refuses
+// (different code or budgets among the runs).
+func (d *Data) CheckGraduation(rd Reading) error {
 	if err := d.CheckPooling(); err != nil {
 		return err
 	}
@@ -228,8 +289,8 @@ func (d *Data) CheckGraduation() error {
 		return fmt.Errorf("report: %s states no manifest, so nothing says what produced its rows", strings.Join(d.NoManifest, ", "))
 	}
 	for _, m := range d.Manifests {
-		if m.Set != GradSet {
-			return fmt.Errorf("report: run %s is on set %s, and the graduation reading is read on %s alone", m.Run, m.Set, GradSet)
+		if m.Set != rd.Set {
+			return fmt.Errorf("report: run %s is on set %s, and Amendment %d's reading is read on %s alone", m.Run, m.Set, rd.Amendment, rd.Set)
 		}
 		if m.Commit == "unknown" || strings.HasSuffix(m.Commit, "-dirty") {
 			return fmt.Errorf("report: run %s ran uncommitted code (%s)", m.Run, m.Commit)
@@ -238,12 +299,13 @@ func (d *Data) CheckGraduation() error {
 	return nil
 }
 
-// Graduate computes the reading. It passes when, after repairs, MT-planned − A4 has its
+// Graduate computes rd's reading. It passes when, after repairs, MT-planned − A4 has its
 // CI above 0 and a mean of at least 5 points (G2), MT-planned − A3-8K-own's CI does not
-// lie wholly below 0, and neither cost ratio's CI lies wholly above 1. A comparison on
-// fewer than MinPairs tasks is INSUFFICIENT, and the reading then does not pass.
-func (d *Data) Graduate(seed int64) (Graduation, error) {
-	g := Graduation{ReadingsTaskMinimum: MinPairs}
+// lie wholly below 0, and MT-planned / A4's cost ratio has its CI not wholly above 1, as
+// does MT-planned / A3-8K-own's when rd makes it a condition. A comparison on fewer than
+// MinPairs tasks is INSUFFICIENT, and the reading then does not pass.
+func (d *Data) Graduate(seed int64, rd Reading) (Graduation, error) {
+	g := Graduation{Amendment: rd.Amendment, Set: rd.Set, ReadingsTaskMinimum: MinPairs}
 	g.AfterVsA4 = d.Paired(GradMT, GradA4, TaskScore, seed)
 	g.AfterVsA3 = d.Paired(GradMT, GradA3, TaskScore, seed)
 	g.BeforeVsA4 = d.Paired(GradMT, GradA4, FirstScore, seed)
@@ -265,7 +327,11 @@ func (d *Data) Graduate(seed int64) (Graduation, error) {
 		gainCondition("1. MT-planned - A4 after repairs: CI lower > 0 and mean >= 0.05", g.AfterVsA4, G2MinGain),
 		notBelowCondition("2. MT-planned - A3-8K-own after repairs: CI not wholly below 0", g.AfterVsA3),
 		costCondition("3a. MT-planned / A4 session cost: CI not wholly above 1", g.CostVsA4),
-		costCondition("3b. MT-planned / A3-8K-own session cost: CI not wholly above 1", g.CostVsA3),
+	}
+	if rd.CostVsA3 {
+		g.Conditions = append(g.Conditions, costCondition("3b. MT-planned / A3-8K-own session cost: CI not wholly above 1", g.CostVsA3))
+	} else {
+		g.Reported = []Condition{{Name: "3b. MT-planned / A3-8K-own session cost", Value: g.CostVsA3.Ratio, Reason: ratioLine(g.CostVsA3)}}
 	}
 	g.Verdict, g.Reason = rollup(g.Conditions)
 	g.BeforeWords = map[string]string{
@@ -368,14 +434,21 @@ func (d *Data) credits(g *Graduation) {
 // Markdown renders the reading.
 func (g Graduation) Markdown() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Graduation reading (Amendment 23)\n\n**%s.** %s\n\n", g.Verdict, g.Reason)
+	fmt.Fprintf(&b, "# Graduation reading (Amendment %d)\n\n**%s.** %s\n\n", g.Amendment, g.Verdict, g.Reason)
 	if len(g.BackendFailures) > 0 {
-		fmt.Fprintf(&b, "**Not final.** %d sessions have a cloud call that ended in a 429, 401 or 403. They are infra and are rerun once before this reading counts: %s.\n\n",
+		fmt.Fprintf(&b, "**Not final.** %d sessions have a cloud call that ended in a 429, 401 or 403, or failed after the transport's attempts. They are infra and are rerun once before this reading counts: %s.\n\n",
 			len(g.BackendFailures), strings.Join(g.BackendFailures, "; "))
+	}
+	if len(g.LeftOut) > 0 {
+		fmt.Fprintf(&b, "**Left out.** %d sessions still have a backend failure after their rerun, and each comparison pairs on the sessions both schemes have: %s.\n\n",
+			len(g.LeftOut), strings.Join(g.LeftOut, "; "))
 	}
 	b.WriteString("| Condition | Verdict | Reason |\n|---|---|---|\n")
 	for _, c := range g.Conditions {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", c.Name, c.Verdict, c.Reason)
+	}
+	for _, c := range g.Reported {
+		fmt.Fprintf(&b, "\nReported, not a condition: %s: %s.\n", c.Name, c.Reason)
 	}
 	b.WriteString("\n## After repairs\n\n")
 	fmt.Fprintf(&b, "- %s\n- %s\n", g.AfterVsA4.describe(), g.AfterVsA3.describe())

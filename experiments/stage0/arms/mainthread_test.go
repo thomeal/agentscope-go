@@ -451,3 +451,36 @@ func TestMTPlannedFixedOwnersOffersNoHandover(t *testing.T) {
 		})
 	}
 }
+
+// TestFixedOwnerPromptIsTheCutPackageSection: with fixed owners, the section the library
+// writes for the participants' tools is the package section without the transfer invite,
+// byte for byte, which is the text Amendment 25's harness cut from it. Shipped, it is the
+// package section.
+func TestFixedOwnerPromptIsTheCutPackageSection(t *testing.T) {
+	edge := thread.Descriptor{Name: threadEdge, Zone: thread.ZoneEdge, Description: threadDesc,
+		Window: Window8K, SummaryBudget: forkBTarget, BriefMaxRunes: threadBriefRunes}
+	cloud := thread.Descriptor{Name: threadCloud, Zone: thread.ZoneCloud, Description: threadDesc, Window: CloudWindow}
+	all := []thread.Descriptor{edge, cloud}
+	t.Cleanup(func() { SetVariant(Variant{}) })
+	for _, fixed := range []bool{false, true} {
+		SetVariant(Variant{FixedOwners: fixed})
+		for _, d := range all {
+			pkg := mtpart.SystemPromptSection(d, all)
+			if !strings.Contains(pkg, transferInvite) {
+				t.Fatalf("the package section of %s has no transfer invite", d.Name)
+			}
+			want := pkg
+			if fixed {
+				want = strings.Replace(pkg, transferInvite, "", 1)
+			}
+			if got := threadPromptSection(d, all); got != want {
+				t.Errorf("fixed %v, %s: section\n%q\nwant\n%q", fixed, d.Name, got, want)
+			}
+		}
+	}
+}
+
+// transferInvite is the sentence of participant.SystemPromptSection that invites a
+// transfer, as Amendment 25's harness cut it. With fixed owners the participants have no
+// transfer tool, and the package's PrepareOptions.SystemPromptSection leaves it out.
+const transferInvite = " Hand the conversation over with transfer when another participant is better placed to continue."

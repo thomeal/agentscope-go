@@ -40,7 +40,12 @@ func estimateTokens(files map[string]string) int {
 
 // allTasks is every workload. Every rule on a task holds for each of them, within its limits.
 func allTasks() []Task {
-	return append(append(append(Tasks(), Acceptance()...), Long()...), Long2()...)
+	return append(append(append(append(Tasks(), Acceptance()...), Long()...), Long2()...), Long3()...)
+}
+
+// longTasks are the long sets, which keep the long limits.
+func longTasks() []Task {
+	return append(append(Long(), Long2()...), Long3()...)
 }
 
 // taskLimits are the sizes a task must keep to.
@@ -82,7 +87,7 @@ const (
 // to read and rewrite. A carried constraint has to be needed long after it was settled, on the
 // other side, and the task has to be owned in stretches as well as single turns.
 func TestLongTaskShape(t *testing.T) {
-	for _, task := range append(Long(), Long2()...) {
+	for _, task := range longTasks() {
 		t.Run(task.ID, func(t *testing.T) {
 			finished := maps.Clone(task.Files)
 			maps.Copy(finished, task.Solution)
@@ -173,7 +178,7 @@ func TestTaskSet(t *testing.T) {
 	for _, task := range Acceptance() {
 		sets[task.ID] = "acceptance"
 	}
-	for _, task := range append(Long(), Long2()...) {
+	for _, task := range longTasks() {
 		sets[task.ID] = "long"
 	}
 	if len(sets) != len(allTasks()) {

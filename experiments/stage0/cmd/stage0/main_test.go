@@ -445,6 +445,29 @@ func TestGraduationRefusesRowsOfAnotherSet(t *testing.T) {
 	}
 }
 
+func TestGraduationTakesTheNamedAmendmentsReading(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "scores.jsonl"), []byte(`{"arm":"A4","session":"s2-long2-a01","set":"s2long2","retention":0.5,"s2":{"passed":20,"total":40},"error":""}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, report.ManifestFile), []byte(`{"run":"g","set":"s2long2","commit":"abc","budgets":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--amendment", "26"}, "read on s2long3 alone"},
+		{[]string{"--amendment", "24"}, "no reading is registered for Amendment 24"},
+		{[]string{"--leave-out-failed"}, "Amendment 26's rule, not Amendment 23's"},
+	} {
+		var out, errb bytes.Buffer
+		if code := realMain(append([]string{"graduation", "--runs", dir}, tc.args...), &out, &errb); code != 1 || !strings.Contains(errb.String(), tc.want) {
+			t.Errorf("%v: exit %d: %s", tc.args, code, errb.String())
+		}
+	}
+}
+
 func TestDumpWriterScrubsATokenWithoutAKey(t *testing.T) {
 	var b bytes.Buffer
 	dumpWriter(&b, "")("A4", "s", "cloud", "main", []byte(`{"a":"plain text"}`), []byte("Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"))

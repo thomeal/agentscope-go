@@ -20,7 +20,7 @@ type turn struct {
 
 func main() {
 	out := map[string][]turn{}
-	for _, t := range append(s2.Long2(), s2.Long()...) {
+	for _, t := range append(append(s2.Long3(), s2.Long2()...), s2.Long()...) {
 		for _, u := range t.Turns {
 			out[t.ID] = append(out[t.ID], turn{u.Index, string(u.Owner), u.User})
 		}
