@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -808,5 +809,179 @@ func TestForkSubmitStillReportsTheBudgetStopAfterASubmission(t *testing.T) {
 	res, err := c.ForkSubmit(context.Background(), &Snapshot{Body: snapBody}, ForkRequest{Prompt: "SUM"}, reject, 1)
 	if !errors.Is(err, ErrBudget) {
 		t.Fatalf("res %+v, err %v", res, err)
+	}
+}
+
+func TestDeepSeekV41FlashPricesChargeCacheWritesAtInputRate(t *testing.T) {
+	// Nebius reports cache_write_tokens separately and bills them at the standard input rate.
+	got := DeepSeekV41Flash.Cost(1000, 200, 700, 100)
+	// plain=100 ($0.30/1M), cached=200 ($0.006/1M), write=700 ($0.30/1M), out=100 ($1.20/1M)
+	want := (100*0.30 + 200*0.006 + 700*0.30 + 100*1.20) / 1e6
+	if got < want-1e-12 || got > want+1e-12 {
+		t.Fatalf("cost = %.12f, want %.12f", got, want)
+	}
+}
+
+func TestNebiusCloudOptionsSkipEffortAddCacheKeyAndPreserveOwnCalls(t *testing.T) {
+	const (
+		cloudCallID = "chatcmpl-tool-cloud-1"
+		localCallID = "chatcmpl-tool-local-2"
+		cloudArgs   = `{"path": "a.go", "content": "x"}`
+		localArgs   = `{"path": "b.go", "content": "y"}`
+		wantLocal   = `{"content":"y","path":"b.go"}`
+	)
+	var mu sync.Mutex
+	var bodies []map[string]any
+	turn := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		n := turn
+		turn++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if n == 0 {
+			_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"function_call","id":"fc_1","call_id":"` + cloudCallID + `","name":"write_file","arguments":` + strconv.Quote(cloudArgs) + `}],"usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":900},"output_tokens":50}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":1200,"input_tokens_details":{"cached_tokens":900,"cache_write_tokens":200},"output_tokens":20}}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	l, _ := NewLedger("r", "", 0)
+	c := NewCloud(Options{
+		Ledger: l, Arm: "A3-8K-own", Session: "s1",
+		BaseURL: srv.URL, APIKey: "v1.secret-nebius-key", Model: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+		Prices: DeepSeekV41Flash, CanonicalReplay: true,
+		SkipEffortUpdate: true, PromptCacheKey: true,
+	})
+	m, err := c.ChatModel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithEffort(context.Background(), "low")
+	if _, err := m.Chat(ctx, userMsg("turn 1")); err != nil {
+		t.Fatal(err)
+	}
+	// Replay both the cloud's own chatcmpl-prefixed call and a local chatcmpl-prefixed call.
+	reqBody, _ := json.Marshal(map[string]any{
+		"model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+		"input": []any{
+			map[string]any{"role": "user", "content": "turn 1"},
+			map[string]any{"type": "function_call", "id": "fc_1", "call_id": cloudCallID, "name": "write_file", "arguments": cloudArgs},
+			map[string]any{"type": "function_call", "call_id": localCallID, "name": "write_file", "arguments": localArgs},
+			map[string]any{"role": "user", "content": "turn 2"},
+		},
+	})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/responses", bytes.NewReader(reqBody))
+	resp, err := c.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	if len(bodies) != 2 {
+		t.Fatalf("got %d requests, want 2", len(bodies))
+	}
+	wantKey := cacheSession("A3-8K-own", "s1")
+	for i, b := range bodies {
+		if b["prompt_cache_key"] != wantKey {
+			t.Errorf("req %d prompt_cache_key = %v, want %q", i, b["prompt_cache_key"], wantKey)
+		}
+		raw, _ := json.Marshal(b["input"])
+		if strings.Contains(string(raw), "configuration_update") {
+			t.Errorf("req %d unexpectedly injected configuration_update: %s", i, raw)
+		}
+	}
+	items, _ := bodies[1]["input"].([]any)
+	gotCloud := items[1].(map[string]any)["arguments"]
+	gotLocal := items[2].(map[string]any)["arguments"]
+	if gotCloud != cloudArgs {
+		t.Errorf("cloud's own chatcmpl call was mutated: got %q, want %q", gotCloud, cloudArgs)
+	}
+	if gotLocal != wantLocal {
+		t.Errorf("local call was not canonicalized: got %q, want %q", gotLocal, wantLocal)
+	}
+	rows := l.Rows()
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	wantCost0 := DeepSeekV41Flash.Cost(1000, 0, 900, 50)
+	if rows[0].CostUSD != wantCost0 {
+		t.Errorf("row[0].CostUSD = %v, want %v", rows[0].CostUSD, wantCost0)
+	}
+}
+
+func TestHaltOnAuthOrRateLimitHaltsAndRedactsNonSkKey(t *testing.T) {
+	const apiKey = "v1.CmMKHHN0YXRpY2tleS1zZWNyZXQtdmFsdWU"
+	for _, tc := range []struct {
+		name     string
+		status   int
+		attempts int
+		failN    int
+		wantHalt bool
+	}{
+		{"http_401", http.StatusUnauthorized, 2, 10, true},
+		{"http_403", http.StatusForbidden, 2, 10, true},
+		{"http_429_exhausted", http.StatusTooManyRequests, 2, 10, true},
+		{"http_429_recovers", http.StatusTooManyRequests, 3, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				mu.Lock()
+				calls++
+				n := calls
+				mu.Unlock()
+				if n <= tc.failN {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(`{"error":{"message":"rejected key ` + apiKey + `"}}`))
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":10,"output_tokens":2}}`))
+			}))
+			t.Cleanup(srv.Close)
+			l, _ := NewLedger("r", "", 0)
+			c := NewCloud(Options{
+				Ledger: l, Arm: "A4", Session: "s1", BaseURL: srv.URL, APIKey: apiKey, Model: "m",
+				MaxAttempts: tc.attempts, HaltOnAuthOrRateLimit: true,
+			})
+			m, err := c.ChatModel()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, chatErr := m.Chat(context.Background(), userMsg("hi"))
+			if tc.wantHalt {
+				if !l.OverBudget() || l.Halted() == "" {
+					t.Fatalf("%s did not halt ledger: halted=%q", tc.name, l.Halted())
+				}
+				if strings.Contains(l.Halted(), apiKey) {
+					t.Errorf("halt reason leaked API key: %s", l.Halted())
+				}
+				if rows := l.Rows(); len(rows) != 1 || strings.Contains(rows[0].Error, apiKey) {
+					t.Errorf("ledger row leaked API key or missing: %+v", rows)
+				}
+				if tc.status == http.StatusTooManyRequests && calls != tc.attempts {
+					t.Errorf("429 calls = %d, want %d attempts", calls, tc.attempts)
+				}
+			} else {
+				if chatErr != nil {
+					t.Fatalf("transient 429 failed: %v", chatErr)
+				}
+				if l.OverBudget() || l.Halted() != "" {
+					t.Fatalf("transient 429 unexpectedly halted ledger: %q", l.Halted())
+				}
+				if calls != tc.failN+1 {
+					t.Errorf("calls = %d, want %d", calls, tc.failN+1)
+				}
+			}
+		})
 	}
 }

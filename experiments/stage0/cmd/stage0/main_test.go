@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentscope-ai/agentscope-go/v2/experiments/stage0/arms"
 	"github.com/agentscope-ai/agentscope-go/v2/experiments/stage0/corpus"
+	"github.com/agentscope-ai/agentscope-go/v2/experiments/stage0/lab"
 	"github.com/agentscope-ai/agentscope-go/v2/experiments/stage0/report"
 	"github.com/agentscope-ai/agentscope-go/v2/experiments/stage0/s2"
 )
@@ -275,6 +276,12 @@ func TestRunRefusesBadConfigurations(t *testing.T) {
 		{"subscription with the hybrid's classifier", []string{"--run", "x", "--arms", "MT-hybrid", "--set", "s2", "--subscription", "auth.json", "--budget", "1"}, "runs no classifier"},
 		{"subscription on S3", []string{"--run", "x", "--arms", "A0", "--set", "s3pilot", "--classifiers", "decisions", "--subscription", "auth.json", "--budget", "1"}, "runs no classifier"},
 		{"credit floor without a subscription", []string{"--run", "x", "--arms", "A4", "--set", "s2long2", "--credits-floor", "100", "--budget", "1"}, "only with --subscription"},
+		{"unknown cloud backend", []string{"--run", "x", "--arms", "A4", "--set", "s2long3", "--cloud-backend", "other", "--budget", "1"}, "unknown --cloud-backend"},
+		{"nebius with subscription", []string{"--run", "x", "--arms", "A4", "--set", "s2long3", "--cloud-backend", "nebius", "--subscription", "auth.json", "--budget", "1"}, "cannot be combined"},
+		{"nebius with unknown model", []string{"--run", "x", "--arms", "A4", "--set", "s2long3", "--cloud-backend", "nebius", "--cloud-model", "unknown-m", "--budget", "1"}, "no prices registered"},
+		{"nebius with explicit gpt-6-luna", []string{"--run", "x", "--arms", "A4", "--set", "s2long3", "--cloud-backend", "nebius", "--cloud-model", "gpt-6-luna", "--budget", "1"}, "no prices registered"},
+		{"nebius with empty cloud url", []string{"--run", "x", "--arms", "A4", "--set", "s2long3", "--cloud-backend", "nebius", "--cloud-url", "", "--budget", "1"}, "--cloud-url"},
+		{"nebius with classifier", []string{"--run", "x", "--arms", "MT-hybrid", "--set", "s2", "--cloud-backend", "nebius", "--budget", "1"}, "runs no classifier"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errb bytes.Buffer
@@ -473,5 +480,193 @@ func TestDumpWriterScrubsATokenWithoutAKey(t *testing.T) {
 	dumpWriter(&b, "")("A4", "s", "cloud", "main", []byte(`{"a":"plain text"}`), []byte("Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"))
 	if strings.Contains(b.String(), "sk-***") || strings.Contains(b.String(), "eyJzdWIi") || !strings.Contains(b.String(), "plain text") {
 		t.Errorf("dump line %s", b.String())
+	}
+}
+
+func TestNebiusBackendWiresKeyPricesManifestAndGraduation27(t *testing.T) {
+	const nebiusKey = "v1.CmM-test-nebius-key-do-not-leak"
+	t.Cleanup(func() {
+		arms.CloudWindow, arms.CloudBackend, arms.CloudModel = arms.PlatformWindow, "", ""
+	})
+
+	// Default URL and model resolution when neither --cloud-url nor --cloud-model is passed.
+	pf, err := parseRunFlags([]string{"--run", "r", "--arms", "A4", "--set", "s2long3", "--cloud-backend", "nebius", "--budget", "1"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pf.cloudURL != nebiusCloudURL || pf.cloudModel != nebiusCloudModel {
+		t.Fatalf("defaults = (%q, %q), want (%q, %q)", pf.cloudURL, pf.cloudModel, nebiusCloudURL, nebiusCloudModel)
+	}
+
+	dir := t.TempDir()
+	env := filepath.Join(dir, ".env")
+	if err := os.WriteFile(env, []byte("NBIS_API_KEY="+nebiusKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gotAuth, gotModel, gotCacheKey string
+	var sawEffortUpdate bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"qwen","max_model_len":8192}]}`))
+		case "/tokenize":
+			_, _ = w.Write([]byte(`{"count":10}`))
+		case "/v1/responses":
+			gotAuth = r.Header.Get("Authorization")
+			if bytes.Contains(raw, []byte("configuration_update")) {
+				sawEffortUpdate = true
+			}
+			var req map[string]any
+			_ = json.Unmarshal(raw, &req)
+			gotModel, _ = req["model"].(string)
+			gotCacheKey, _ = req["prompt_cache_key"].(string)
+			_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":200,"cache_write_tokens":700},"output_tokens":100}}`))
+		case "/v1/chat/completions":
+			_, _ = w.Write([]byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":1}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	args := []string{
+		"run", "--dir", filepath.Join(dir, "runs"), "--env", env,
+		"--local-url", srv.URL, "--cloud-url", srv.URL, "--local-model", "qwen",
+		"--cloud-backend", "nebius",
+		"--run", "nbis1", "--arms", "A4", "--set", "pilot", "--limit-sessions", "1",
+		"--workers", "1", "--budget", "5", "--spent", "0",
+	}
+	var out, errb bytes.Buffer
+	if code := realMain(args, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, errb.String(), out.String())
+	}
+	if gotAuth != "Bearer "+nebiusKey {
+		t.Errorf("Authorization = %q, want Bearer key", gotAuth)
+	}
+	if gotModel != nebiusCloudModel {
+		t.Errorf("model = %q, want %q", gotModel, nebiusCloudModel)
+	}
+	if gotCacheKey == "" {
+		t.Error("expected non-empty prompt_cache_key")
+	}
+	if sawEffortUpdate {
+		t.Error("nebius backend injected configuration_update on A4 brief")
+	}
+	runDir := filepath.Join(dir, "runs", "nbis1")
+	rawManifest, err := os.ReadFile(filepath.Join(runDir, report.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m report.Manifest
+	if err := json.Unmarshal(rawManifest, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Budgets["cloud_backend"] != "nebius" || m.Budgets["cloud_model"] != nebiusCloudModel ||
+		m.Budgets["cloud_window"] != float64(arms.NebiusWindow) || m.Budgets["fork_effort"] != "default" {
+		t.Errorf("manifest budgets = %+v", m.Budgets)
+	}
+	// Verify ledger.jsonl priced cloud calls at lab.DeepSeekV41Flash (including cache_write_tokens).
+	rawLedger, err := os.ReadFile(filepath.Join(runDir, "ledger.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCost := lab.DeepSeekV41Flash.Cost(1000, 200, 700, 100)
+	cloudRows := 0
+	for line := range strings.SplitSeq(strings.TrimSpace(string(rawLedger)), "\n") {
+		var row lab.Row
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Side != lab.SideCloud {
+			continue
+		}
+		cloudRows++
+		if row.CostUSD < wantCost-1e-12 || row.CostUSD > wantCost+1e-12 {
+			t.Errorf("cloud row CostUSD = %.12f, want %.12f (row=%+v)", row.CostUSD, wantCost, row)
+		}
+	}
+	if cloudRows == 0 {
+		t.Fatal("expected at least one cloud row in ledger.jsonl")
+	}
+	// Verify graduation --amendment 27 accepts s2long3 and --leave-out-failed.
+	gDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(gDir, "scores.jsonl"), []byte(`{"arm":"MT-planned","session":"s2-long3-a01","set":"s2long3","retention":0.5,"s2":{"passed":20,"total":40},"error":""}`+"\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(gDir, report.ManifestFile), []byte(`{"run":"g","set":"s2long3","commit":"abc","budgets":{"cloud_backend":"nebius"}}`), 0o644)
+	out.Reset()
+	errb.Reset()
+	if code := realMain([]string{"graduation", "--amendment", "27", "--leave-out-failed", "--runs", gDir}, &out, &errb); code != 0 {
+		t.Fatalf("graduation 27 exit %d: %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "Graduation reading (Amendment 27)") {
+		t.Errorf("unexpected graduation output:\n%s", out.String())
+	}
+}
+
+func TestNebiusAuthErrorHaltsWithExit3DropsRowsAndScrubsEveryOutput(t *testing.T) {
+	const nebiusKey = "v1.CmM-test-nebius-key-echoed-on-401"
+	t.Cleanup(func() {
+		arms.CloudWindow, arms.CloudBackend, arms.CloudModel = arms.PlatformWindow, "", ""
+	})
+	dir := t.TempDir()
+	env := filepath.Join(dir, ".env")
+	if err := os.WriteFile(env, []byte("NBIS_API_KEY="+nebiusKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"qwen","max_model_len":8192}]}`))
+		case "/tokenize":
+			_, _ = w.Write([]byte(`{"count":10}`))
+		case "/v1/responses":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid bearer ` + nebiusKey + `"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	args := []string{
+		"run", "--dir", filepath.Join(dir, "runs"), "--env", env,
+		"--local-url", srv.URL, "--cloud-url", srv.URL, "--local-model", "qwen",
+		"--cloud-backend", "nebius", "--dump",
+		"--run", "nbis-halt", "--arms", "A0", "--set", "pilot", "--limit-sessions", "2",
+		"--workers", "1", "--budget", "5", "--spent", "0",
+	}
+	var out, errb bytes.Buffer
+	if code := realMain(args, &out, &errb); code != 3 {
+		t.Fatalf("exit %d, want 3 (halt); stderr=%s\nstdout=%s", code, errb.String(), out.String())
+	}
+	if !strings.Contains(out.String(), "ERROR run halted") {
+		t.Errorf("expected halt notice in stdout:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), nebiusKey) || strings.Contains(errb.String(), nebiusKey) {
+		t.Errorf("stdout/stderr leaked NBIS_API_KEY")
+	}
+	runDir := filepath.Join(dir, "runs", "nbis-halt")
+	scores, err := os.ReadFile(filepath.Join(runDir, "scores.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bytes.TrimSpace(scores)) != 0 {
+		t.Errorf("halted run wrote score rows:\n%s", scores)
+	}
+	entries, err := os.ReadDir(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(runDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(nebiusKey)) {
+			t.Errorf("%s leaked NBIS_API_KEY", e.Name())
+		}
 	}
 }

@@ -271,11 +271,12 @@ type Reading struct {
 }
 
 // Readings are the registered readings: Amendment 23's on the second long set, and
-// Amendment 26's on the third, which reports 3b without reading it, as Amendments 24 and
-// 25 did.
+// Amendments 26 and 27 on the third, which report 3b without reading it, as Amendments 24
+// and 25 did.
 var Readings = map[int]Reading{
 	23: {Amendment: 23, Set: "s2long2", CostVsA3: true},
 	26: {Amendment: 26, Set: "s2long3"},
+	27: {Amendment: 27, Set: "s2long3"},
 }
 
 // CheckGraduation refuses runs the reading cannot pool: rows of a set other than rd's, a

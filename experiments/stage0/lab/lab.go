@@ -49,6 +49,11 @@ type Prices struct{ Input, Cached, Write, Output float64 }
 // Luna holds the published gpt-6-luna prices for the default 30 minute tier.
 var Luna = Prices{Input: 0.10, Cached: 0.01, Write: 0.125, Output: 0.50}
 
+// DeepSeekV41Flash holds Nebius Token Factory's published public-endpoint prices for
+// deepseek-ai/DeepSeek-V4.1-Flash-1017. Nebius reports cache_write_tokens separately and
+// bills them at the standard input rate, so Write equals Input.
+var DeepSeekV41Flash = Prices{Input: 0.30, Cached: 0.006, Write: 0.30, Output: 1.20}
+
 // Cost prices one call. Plain input excludes cached and written tokens.
 func (p Prices) Cost(input, cached, write, output int) float64 {
 	plain := max(input-cached-write, 0)
@@ -326,6 +331,17 @@ type Options struct {
 	// Subscription, when set, sends the requests to the ChatGPT Codex backend under the
 	// local Codex login instead of BaseURL with APIKey. Cloud transports only.
 	Subscription *Subscription
+	// SkipEffortUpdate suppresses the configuration_update input item that WithEffort
+	// inserts. Providers that reject OpenAI's internal item type (Nebius returns 422)
+	// set this so briefs and forks stay on the endpoint's default reasoning setting.
+	SkipEffortUpdate bool
+	// PromptCacheKey attaches a deterministic per-(arm, session) prompt_cache_key field
+	// to outbound cloud Responses requests so shared endpoints can route a session to the
+	// same cache replica. Subscription mode already injects this in subscriptionBody.
+	PromptCacheKey bool
+	// HaltOnAuthOrRateLimit halts the ledger on a 401/403 or a 429 that outlasts retries,
+	// matching subscription mode's stop rule for non-subscription cloud backends.
+	HaltOnAuthOrRateLimit bool
 }
 
 func (o *Options) next() http.RoundTripper {
@@ -367,15 +383,19 @@ func post(ctx context.Context, o *Options, url string, hdr http.Header, body []b
 	ex, err := postTries(ctx, o, url, hdr, body)
 	// A rejected login halts even when its reread failed, which postTries returns as an error.
 	if o.Subscription != nil && o.Ledger != nil && (ex.status == http.StatusUnauthorized || ex.status == http.StatusForbidden) {
-		o.Ledger.Halt("the subscription backend rejected the Codex login after a reread: " + redact(string(ex.body)))
+		o.Ledger.Halt("the subscription backend rejected the Codex login after a reread: " + redactKey(string(ex.body), o.APIKey))
+	} else if o.HaltOnAuthOrRateLimit && o.Ledger != nil && (ex.status == http.StatusUnauthorized || ex.status == http.StatusForbidden) {
+		o.Ledger.Halt("the cloud backend rejected the API credentials: " + redactKey(string(ex.body), o.APIKey))
 	}
 	if o.Subscription != nil && o.Ledger != nil && err == nil {
 		if ex.status == http.StatusTooManyRequests {
-			o.Ledger.Halt("the subscription backend's usage or rate limit outlasted the retries: " + redact(string(ex.body)))
+			o.Ledger.Halt("the subscription backend's usage or rate limit outlasted the retries: " + redactKey(string(ex.body), o.APIKey))
 		}
 		if _, credits := quotaOf(ex.header); o.Subscription.CreditsFloor > 0 && credits > 0 && credits < o.Subscription.CreditsFloor {
 			o.Ledger.Halt(fmt.Sprintf("the plan's credit balance %.2f fell below the floor %.2f", credits, o.Subscription.CreditsFloor))
 		}
+	} else if o.HaltOnAuthOrRateLimit && o.Ledger != nil && err == nil && ex.status == http.StatusTooManyRequests {
+		o.Ledger.Halt("the cloud backend's rate limit outlasted the retries: " + redactKey(string(ex.body), o.APIKey))
 	}
 	return ex, err
 }
@@ -483,6 +503,13 @@ func rebuilt(req *http.Request, ex exchange) *http.Response {
 var keyPattern = regexp.MustCompile(`sk-[A-Za-z0-9_\-]+`)
 
 func redact(text string) string {
+	return redactKey(text, "")
+}
+
+func redactKey(text, key string) string {
+	if key != "" {
+		text = strings.ReplaceAll(text, key, "sk-***")
+	}
 	text = keyPattern.ReplaceAllString(text, "sk-***")
 	if len(text) > 400 {
 		text = text[:400]

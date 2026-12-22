@@ -23,14 +23,19 @@ const (
 	// window on the ChatGPT Codex backend, as the Codex model catalog lists it.
 	PlatformWindow     = 1_050_000
 	SubscriptionWindow = 272_000
+	// NebiusWindow is deepseek-ai/DeepSeek-V4.1-Flash-1017's published context window on
+	// Nebius Token Factory (prereg.md, Amendment 27).
+	NebiusWindow = 1_048_576
 )
 
-// CloudWindow is the window every cloud agent declares, and CloudBackend names a backend
-// other than the Platform API. The CLI sets both in subscription mode, before any arm is
-// built, and the manifest records them, so a resume on the other backend is refused.
+// CloudWindow is the window every cloud agent declares, CloudBackend names a backend
+// other than the Platform API, and CloudModel records a non-default cloud model when
+// CloudBackend names one. The CLI sets them before any arm is built, and the manifest
+// records them, so a resume or report pool on another backend or model is refused.
 var (
 	CloudWindow  = PlatformWindow
 	CloudBackend = ""
+	CloudModel   = ""
 )
 
 // Budgets from HARNESS.md.
@@ -318,6 +323,10 @@ var BenchArms = []string{ArmC0, ArmC0H, ArmC3, ArmC4, ArmC6, ArmC7, ArmC8, ArmC3
 // measure different conditions, and the report refuses to pool them. task_test_rule appears
 // only when it is on, so the manifests written before it existed still match the frozen values.
 func Budgets() map[string]any {
+	effort := forkEffort
+	if CloudBackend == "nebius" {
+		effort = "default"
+	}
 	b := map[string]any{
 		"fork_b_target":       forkBTarget,
 		"fork_b_refresh":      forkBRefresh,
@@ -326,7 +335,7 @@ func Budgets() map[string]any {
 		"local_summary_total": localSummaryTotal,
 		"local_brief_limit":   localBriefLimit,
 		"never_clear":         neverClear,
-		"fork_effort":         forkEffort,
+		"fork_effort":         effort,
 		"reserve_ratio":       localReserveRatio,
 	}
 	if taskTestRule {
@@ -349,6 +358,9 @@ func Budgets() map[string]any {
 	}
 	if CloudBackend != "" {
 		b["cloud_backend"] = CloudBackend
+	}
+	if CloudModel != "" {
+		b["cloud_model"] = CloudModel
 	}
 	return b
 }

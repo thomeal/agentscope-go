@@ -29,7 +29,12 @@ type Env struct {
 	APIKey               string
 	// Subscription, when set, sends cloud traffic through the local Codex login instead of
 	// CloudURL with APIKey (prereg.md, Amendment 23).
-	Subscription         *lab.Subscription
+	Subscription *lab.Subscription
+	// CloudPrices overrides lab.Luna when non-zero (prereg.md, Amendment 27).
+	CloudPrices                lab.Prices
+	CloudSkipEffortUpdate      bool
+	CloudPromptCacheKey        bool
+	CloudHaltOnAuthOrRateLimit bool
 	LocalURL, LocalModel string
 	CloudSlots           *lab.Slots
 	LocalSlots           *lab.Slots
@@ -67,8 +72,10 @@ func (e *Env) cloudTransport(arm, session string, canaries []string) *lab.Cloud 
 	return lab.NewCloud(lab.Options{
 		Ledger: e.Ledger, Arm: arm, Session: session,
 		BaseURL: e.CloudURL, APIKey: e.APIKey, Model: e.CloudModel,
-		Slots: e.CloudSlots, Canaries: canaries, Dump: e.Dump,
+		Slots: e.CloudSlots, Prices: e.CloudPrices, Canaries: canaries, Dump: e.Dump,
 		CanonicalReplay: canonicalReplay, Subscription: e.Subscription,
+		SkipEffortUpdate: e.CloudSkipEffortUpdate, PromptCacheKey: e.CloudPromptCacheKey,
+		HaltOnAuthOrRateLimit: e.CloudHaltOnAuthOrRateLimit,
 	})
 }
 

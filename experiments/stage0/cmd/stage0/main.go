@@ -40,7 +40,7 @@ const usage = `usage:
              [--classifiers decisions,piccolo,jev --piccolo-url URL --piccolo-model NAME] [--routes FILE]
   stage0 route-tasks --run NAME --set s2|s2acceptance|s2long|s2long2|s2long3 --classifiers decisions|piccolo|jev --theta T --budget USD --spent USD
   stage0 report --runs a,b --out dir [--theta decisions/R2=0.7,decisions/R3=0.8]
-  stage0 graduation --runs a,b [--amendment 23|26] [--leave-out-failed] [--json FILE]
+  stage0 graduation --runs a,b [--amendment 23|26|27] [--leave-out-failed] [--json FILE]
 `
 
 const defaultRunsDir = "experiments/stage0/runs"
@@ -101,8 +101,8 @@ func cmdGraduation(args []string, stdout io.Writer) error {
 	fs.SetOutput(stdout)
 	runs := fs.String("runs", "", "comma-separated runs, later ones replacing earlier rows")
 	jsonPath := fs.String("json", "", "also write the reading as JSON to this file")
-	amendment := fs.Int("amendment", 23, "the amendment whose reading to take: 23 (s2long2) or 26 (s2long3)")
-	leaveOut := fs.Bool("leave-out-failed", false, "Amendment 26 only, after the rerun: leave out the sessions that still have a backend failure")
+	amendment := fs.Int("amendment", 23, "the amendment whose reading to take: 23 (s2long2), 26 or 27 (s2long3)")
+	leaveOut := fs.Bool("leave-out-failed", false, "Amendments 26 and 27 only, after the rerun: leave out the sessions that still have a backend failure")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -113,7 +113,7 @@ func cmdGraduation(args []string, stdout io.Writer) error {
 	if !ok {
 		return fmt.Errorf("graduation: no reading is registered for Amendment %d", *amendment)
 	}
-	if *leaveOut && rd.Amendment != 26 {
+	if *leaveOut && rd.Amendment != 26 && rd.Amendment != 27 {
 		return fmt.Errorf("graduation: --leave-out-failed is Amendment 26's rule, not Amendment %d's", rd.Amendment)
 	}
 	d, err := report.Load(strings.Split(runDirs(*runs), ",")...)
@@ -178,6 +178,18 @@ type runFlags struct {
 	classifierSlots                            int
 	subscription                               string
 	creditsFloor                               float64
+	cloudBackend                               string
+}
+
+const (
+	defaultCloudURL   = "https://api.openai.com"
+	defaultCloudModel = "gpt-6-luna"
+	nebiusCloudURL    = "https://api.tokenfactory.nebius.com"
+	nebiusCloudModel  = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+)
+
+var nebiusPrices = map[string]lab.Prices{
+	nebiusCloudModel: lab.DeepSeekV41Flash,
 }
 
 func parseRunFlags(args []string, out io.Writer) (*runFlags, error) {
@@ -199,8 +211,8 @@ func parseRunFlags(args []string, out io.Writer) (*runFlags, error) {
 	fs.StringVar(&f.envPath, "env", ".env", "file holding OPENAI_API_KEY")
 	fs.StringVar(&f.localURL, "local-url", "http://127.0.0.1:8000", "vLLM base URL")
 	fs.StringVar(&f.localModel, "local-model", "Qwen3.5-4B", "served local model name")
-	fs.StringVar(&f.cloudURL, "cloud-url", "https://api.openai.com", "Responses API base URL")
-	fs.StringVar(&f.cloudModel, "cloud-model", "gpt-6-luna", "cloud model")
+	fs.StringVar(&f.cloudURL, "cloud-url", defaultCloudURL, "Responses API base URL")
+	fs.StringVar(&f.cloudModel, "cloud-model", defaultCloudModel, "cloud model")
 	fs.Uint64Var(&f.seed, "seed", 1, "seed of the job order")
 	fs.DurationVar(&f.sessionTimeout, "session-timeout", 3*time.Hour, "timeout of one (arm, session) pair")
 	fs.IntVar(&f.variant.Refresh, "fork-refresh", 0, "tuning: Fork B refresh in tokens of cloud growth")
@@ -221,12 +233,15 @@ func parseRunFlags(args []string, out io.Writer) (*runFlags, error) {
 	fs.StringVar(&f.mtRoute, "mt-route", "", "smoke runs on the s2 tuning set only: send every MT-hybrid query to edge or cloud")
 	fs.StringVar(&f.subscription, "subscription", "", "send cloud traffic through this Codex login file (auth.json under CODEX_HOME) instead of OPENAI_API_KEY; the cloud window becomes 272K")
 	fs.Float64Var(&f.creditsFloor, "credits-floor", 0, "with --subscription, halt the run once the backend reports a credit balance below this")
+	fs.StringVar(&f.cloudBackend, "cloud-backend", "", "named cloud backend: nebius (Token Factory Responses API using NBIS_API_KEY)")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
 	if fs.NArg() > 0 {
 		return nil, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
+	seen := map[string]bool{}
+	fs.Visit(func(fl *flag.Flag) { seen[fl.Name] = true })
 	switch {
 	case f.run == "":
 		return nil, errors.New("--run is required")
@@ -250,6 +265,25 @@ func parseRunFlags(args []string, out io.Writer) (*runFlags, error) {
 		return nil, errors.New("--subscription runs no classifier: its calls go through the API key")
 	case f.creditsFloor != 0 && (f.subscription == "" || f.creditsFloor < 0):
 		return nil, errors.New("--credits-floor is a positive balance, and only with --subscription")
+	case f.cloudBackend != "" && f.cloudBackend != "nebius":
+		return nil, fmt.Errorf("unknown --cloud-backend %q; use nebius or leave empty", f.cloudBackend)
+	case f.cloudBackend != "" && f.subscription != "":
+		return nil, errors.New("--cloud-backend cannot be combined with --subscription")
+	case f.cloudBackend == "nebius" && (f.classifierList != "" || strings.HasPrefix(f.set, "s3") || (listed(f.armList, arms.ArmMTHybrid) && f.mtRoute == "")):
+		return nil, errors.New("--cloud-backend nebius runs no classifier: OpenAI Decisions uses the Platform API")
+	case f.subscription == "" && seen["cloud-url"] && !strings.HasPrefix(f.cloudURL, "http://") && !strings.HasPrefix(f.cloudURL, "https://"):
+		return nil, fmt.Errorf("--cloud-url %q must start with http:// or https://", f.cloudURL)
+	}
+	if f.cloudBackend == "nebius" {
+		if !seen["cloud-url"] {
+			f.cloudURL = nebiusCloudURL
+		}
+		if !seen["cloud-model"] {
+			f.cloudModel = nebiusCloudModel
+		}
+		if _, ok := nebiusPrices[f.cloudModel]; !ok {
+			return nil, fmt.Errorf("--cloud-backend nebius: unknown model %q (no prices registered)", f.cloudModel)
+		}
 	}
 	return f, nil
 }
@@ -686,14 +720,27 @@ func cmdRun(args []string, stdout io.Writer) (bool, error) {
 	}
 	var key string
 	var sub *lab.Subscription
-	if f.subscription != "" {
+	var cloudPrices lab.Prices
+	var skipEffortUpdate, promptCacheKey, haltOnAuthOrRateLimit bool
+	switch {
+	case f.subscription != "":
 		sub = &lab.Subscription{AuthPath: f.subscription, CreditsFloor: f.creditsFloor}
 		if err := sub.Check(); err != nil {
 			return false, err
 		}
-		arms.CloudWindow, arms.CloudBackend = arms.SubscriptionWindow, "codex-subscription"
-	} else if key, err = arms.ReadAPIKey(f.envPath); err != nil {
-		return false, err
+		arms.CloudWindow, arms.CloudBackend, arms.CloudModel = arms.SubscriptionWindow, "codex-subscription", ""
+	case f.cloudBackend == "nebius":
+		if key, err = arms.ReadEnvKey(f.envPath, "NBIS_API_KEY"); err != nil {
+			return false, err
+		}
+		arms.CloudWindow, arms.CloudBackend, arms.CloudModel = arms.NebiusWindow, "nebius", f.cloudModel
+		cloudPrices = nebiusPrices[f.cloudModel]
+		skipEffortUpdate, promptCacheKey, haltOnAuthOrRateLimit = true, true, true
+	default:
+		if key, err = arms.ReadAPIKey(f.envPath); err != nil {
+			return false, err
+		}
+		arms.CloudWindow, arms.CloudBackend, arms.CloudModel = arms.PlatformWindow, "", ""
 	}
 
 	dir := filepath.Join(f.dir, f.run)
@@ -728,6 +775,8 @@ func cmdRun(args []string, stdout io.Writer) (bool, error) {
 	env := &arms.Env{
 		Run: f.run, Ledger: ledger,
 		CloudURL: f.cloudURL, CloudModel: f.cloudModel, APIKey: key, Subscription: sub,
+		CloudPrices: cloudPrices, CloudSkipEffortUpdate: skipEffortUpdate,
+		CloudPromptCacheKey: promptCacheKey, CloudHaltOnAuthOrRateLimit: haltOnAuthOrRateLimit,
 		LocalURL: f.localURL, LocalModel: f.localModel,
 		CloudSlots: lab.NewSlots(f.cloudSlots), LocalSlots: lab.NewSlots(f.localSlots),
 		Tokens: lab.NewTokenizer(f.localURL, f.localModel),

@@ -434,6 +434,8 @@ func TestCheckGraduationReadsEachAmendmentOnItsOwnSet(t *testing.T) {
 	}{
 		{26, "s2long3", ""},
 		{26, "s2long2", "read on s2long3 alone"},
+		{27, "s2long3", ""},
+		{27, "s2long2", "read on s2long3 alone"},
 		{23, "s2long3", "read on s2long2 alone"},
 	} {
 		d, err := Load(write(tc.set))

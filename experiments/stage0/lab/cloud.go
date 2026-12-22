@@ -20,10 +20,11 @@ import (
 type Cloud struct {
 	o Options
 
-	mu       sync.Mutex
-	lastBody []byte
-	lastResp []byte
-	mainSeen int
+	mu           sync.Mutex
+	lastBody     []byte
+	lastResp     []byte
+	mainSeen     int
+	cloudCallIDs map[string]struct{}
 }
 
 // NewCloud returns a transport. The zero MaxAttempts and Prices get defaults.
@@ -63,7 +64,7 @@ func (c *Cloud) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	prepareResponses(body)
 	if c.o.CanonicalReplay {
-		canonicalReplay(body)
+		c.canonicalReplay(body)
 	}
 	if limit, ok := ctx.Value(limitKey).(int); ok && limit > 0 {
 		body["max_output_tokens"] = limit
@@ -73,13 +74,16 @@ func (c *Cloud) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if role == RoleMain && ex.status == http.StatusOK {
+	if ex.status == http.StatusOK {
 		var parsed map[string]any
-		if json.Unmarshal(ex.body, &parsed) == nil && parsed["status"] == "completed" {
-			c.mu.Lock()
-			c.lastBody, c.lastResp = out, ex.body
-			c.mainSeen++
-			c.mu.Unlock()
+		if json.Unmarshal(ex.body, &parsed) == nil {
+			c.recordCloudCalls(parsed)
+			if role == RoleMain && parsed["status"] == "completed" {
+				c.mu.Lock()
+				c.lastBody, c.lastResp = out, ex.body
+				c.mainSeen++
+				c.mu.Unlock()
+			}
 		}
 	}
 	return rebuilt(r, ex), nil
@@ -111,16 +115,26 @@ const localCallPrefix = "chatcmpl"
 // canonicalReplay rewrites the arguments of local's calls the way the cloud writes its own:
 // compact JSON with sorted keys. Sent as local wrote them, they make the cloud run away on
 // its next whole-file write (prereg.md, Amendment 8). The cloud's own calls stay as they
-// are, and the rewrite is deterministic, so a cached prefix stays stable. Arguments that do
-// not parse stay too, because they have no canonical form.
-func canonicalReplay(body map[string]any) {
+// are — including when a cloud backend itself issues chatcmpl-prefixed call IDs — so a
+// cached prefix stays stable. Arguments that do not parse stay too, because they have no
+// canonical form.
+func (c *Cloud) canonicalReplay(body map[string]any) {
 	items, _ := body["input"].([]any)
+	if len(items) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, it := range items {
 		m, ok := it.(map[string]any)
 		if !ok || m["type"] != "function_call" {
 			continue
 		}
-		if id, _ := m["call_id"].(string); !strings.HasPrefix(id, localCallPrefix) {
+		id, _ := m["call_id"].(string)
+		if !strings.HasPrefix(id, localCallPrefix) {
+			continue
+		}
+		if _, own := c.cloudCallIDs[id]; own {
 			continue
 		}
 		args, _ := m["arguments"].(string)
@@ -128,6 +142,34 @@ func canonicalReplay(body map[string]any) {
 			m["arguments"] = out
 		}
 	}
+}
+
+func (c *Cloud) recordCloudCalls(parsed map[string]any) {
+	output, _ := parsed["output"].([]any)
+	if len(output) == 0 {
+		return
+	}
+	var ids []string
+	for _, it := range output {
+		m, ok := it.(map[string]any)
+		if !ok || m["type"] != "function_call" {
+			continue
+		}
+		if id, _ := m["call_id"].(string); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	c.mu.Lock()
+	if c.cloudCallIDs == nil {
+		c.cloudCallIDs = make(map[string]struct{}, len(ids))
+	}
+	for _, id := range ids {
+		c.cloudCallIDs[id] = struct{}{}
+	}
+	c.mu.Unlock()
 }
 
 // canonicalJSON re-encodes one JSON value with sorted keys and no spaces. It keeps numbers
@@ -152,7 +194,12 @@ func (c *Cloud) send(ctx context.Context, url string, hdr http.Header, body map[
 	if c.o.Ledger != nil && c.o.Ledger.OverBudget() {
 		return exchange{}, nil, ErrBudget
 	}
-	applyEffort(ctx, body)
+	if !c.o.SkipEffortUpdate {
+		applyEffort(ctx, body)
+	}
+	if c.o.PromptCacheKey && c.o.Subscription == nil {
+		body["prompt_cache_key"] = cacheSession(c.o.Arm, c.o.Session)
+	}
 	out, err := json.Marshal(body)
 	if err != nil {
 		return exchange{}, nil, err
@@ -165,11 +212,11 @@ func (c *Cloud) send(ctx context.Context, url string, hdr http.Header, body map[
 	}
 	row.QuotaPct, row.Credits = quotaOf(ex.header)
 	if err != nil {
-		row.Error = err.Error()
+		row.Error = redactKey(err.Error(), c.o.APIKey)
 		c.record(row)
 		return ex, out, err
 	}
-	fillCloudRow(&row, ex.body, c.o.Prices)
+	fillCloudRow(&row, ex.body, c.o.Prices, c.o.APIKey)
 	c.record(row)
 	if c.o.Dump != nil {
 		c.o.Dump(c.o.Arm, c.o.Session, SideCloud, role, out, ex.body)
@@ -199,7 +246,7 @@ func (c *Cloud) record(r Row) {
 	}
 }
 
-func fillCloudRow(row *Row, respBody []byte, p Prices) {
+func fillCloudRow(row *Row, respBody []byte, p Prices, key string) {
 	var parsed map[string]any
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
 		row.Error = "response is not JSON"
@@ -211,7 +258,7 @@ func fillCloudRow(row *Row, respBody []byte, p Prices) {
 		row.Incomplete, _ = inc["reason"].(string)
 	}
 	if row.HTTP >= 400 {
-		row.Error = redact(string(respBody))
+		row.Error = redactKey(string(respBody), key)
 		row.Overflow = model.IsContextLimitExceeded(errors.New(string(respBody)))
 		return
 	}
@@ -315,7 +362,7 @@ func (c *Cloud) Fork(ctx context.Context, snap *Snapshot, req ForkRequest) (Fork
 		return ForkResult{}, err
 	}
 	if ex.status >= 400 {
-		return ForkResult{}, fmt.Errorf("lab: fork returned HTTP %d: %s", ex.status, redact(string(ex.body)))
+		return ForkResult{}, fmt.Errorf("lab: fork returned HTTP %d: %s", ex.status, redactKey(string(ex.body), c.o.APIKey))
 	}
 	return parseFork(ex.body)
 }
@@ -406,7 +453,7 @@ func (c *Cloud) ForkSubmit(ctx context.Context, snap *Snapshot, req ForkRequest,
 	for used := 0; ; used++ {
 		ex, _, err := c.send(round, url, hdr, body, role)
 		if err == nil && ex.status >= 400 {
-			err = fmt.Errorf("lab: fork returned HTTP %d: %s", ex.status, redact(string(ex.body)))
+			err = fmt.Errorf("lab: fork returned HTTP %d: %s", ex.status, redactKey(string(ex.body), c.o.APIKey))
 		}
 		if err != nil {
 			if out.Completed && !errors.Is(err, ErrBudget) && ctx.Err() == nil {
@@ -505,7 +552,7 @@ func parseFork(raw []byte) (ForkResult, error) {
 	}
 	var row Row
 	row.HTTP = http.StatusOK
-	fillCloudRow(&row, raw, Prices{})
+	fillCloudRow(&row, raw, Prices{}, "")
 	res := ForkResult{
 		Status: row.Status, Completed: row.Status == "completed",
 		Input: row.Input, Cached: row.Cached, Write: row.Write, Output: row.Output, Reasoning: row.Reasoning,
@@ -550,7 +597,7 @@ func (c *Cloud) Cold(ctx context.Context, role, system, user string, limit int) 
 		return ForkResult{}, err
 	}
 	if ex.status >= 400 {
-		return ForkResult{}, fmt.Errorf("lab: request returned HTTP %d: %s", ex.status, redact(string(ex.body)))
+		return ForkResult{}, fmt.Errorf("lab: request returned HTTP %d: %s", ex.status, redactKey(string(ex.body), c.o.APIKey))
 	}
 	return parseFork(ex.body)
 }

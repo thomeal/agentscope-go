@@ -2422,3 +2422,37 @@ It found nothing beyond the reports above, with two additions:
 - C read the output file of its own background test run, in the session's task folder.
 
 No tool result shows a line from a forbidden file. None of this shows how a task is scored.
+
+## Amendment 27: running Amendment 26's graduation reading on Nebius DeepSeek V4.1 Flash
+
+Written on 2026-12-22, after Amendment 26's smoke failed on a revoked Codex token and before any model has seen a task of `s2long3`.
+
+**Why.**
+- **Amendment 26's run never started.** On 2026-12-01, `grad-long3-smoke` failed on its first cloud calls with HTTP 401 `token_revoked`; the harness halted cleanly with 0 rows scored and $0 spent. `s2long3` (frozen at `9d704ce38ebc2dd226083e33d4e0137e772353d20d8690ec82178489fa7daa26` in `d1d3e96`) remains completely unread.
+- **The user's decision on 2026-12-22.** Run Amendment 26's frozen third long set with the cloud on Nebius Token Factory's public endpoint for `deepseek-ai/DeepSeek-V4.1-Flash-1017` (Base tier, default reasoning enabled), at `--workers 16` and a `$30` budget hard stop, keeping the local `Qwen3.5-4B` (BF16, 8K window on vLLM) unchanged.
+
+**What differs from Amendment 26.**
+- **Cloud endpoint and model.** `--cloud-backend nebius` sends OpenAI Responses API requests to `https://api.tokenfactory.nebius.com/v1/responses` using `NBIS_API_KEY` from `.env`, with model `deepseek-ai/DeepSeek-V4.1-Flash-1017` and declared context window `1,048,576` (`arms.NebiusWindow`).
+- **Pricing.** `lab.DeepSeekV41Flash`: `$0.30/1M` input, `$0.006/1M` cached input, `$0.30/1M` cache write, `$1.20/1M` output. Live probing on 2026-12-22 confirmed that Nebius reports `input_tokens_details.cache_write_tokens` separately and bills those tokens at the standard input rate, so `Prices.Write` equals `Prices.Input`.
+- **Protocol compatibility (probed on 2026-12-22 before implementation).**
+  - **No `configuration_update` effort override.** Nebius returns HTTP 422 on OpenAI's internal `configuration_update` input item, and changing top-level `reasoning.effort` between calls broke prefix caching in the probe. In `--cloud-backend nebius` mode (`SkipEffortUpdate`), `applyEffort` is skipped, so `A4` briefs and `MT-planned` forks both run at the model's default reasoning setting.
+  - **`canonicalReplay` preserves cloud-originated call IDs.** Nebius itself issues `chatcmpl-tool-*` call IDs with spaced JSON arguments. `lab.Cloud` now records `call_id`s returned by the cloud and skips them in `canonicalReplay`, so cloud history stays byte-identical while local calls replayed to the cloud in `A3-8K-own` remain canonicalized.
+  - **Cache key and halt guard.** Outbound requests include a deterministic per-`(arm, session)` `prompt_cache_key` (probed HTTP 200). A 401/403 or a 429 that outlasts transport retries halts the ledger cleanly, dropping in-flight sessions just as subscription mode does (`HaltOnAuthOrRateLimit`), and `redactKey` scrubs the raw API key in error strings.
+- **Manifest and reading.** `manifest.json` records `cloud_backend: "nebius"`, `cloud_model: "deepseek-ai/DeepSeek-V4.1-Flash-1017"`, `cloud_window: 1048576`, and `fork_effort: "default"` in its budgets. `stage0 graduation --amendment 27` reads `s2long3` under Amendment 26's exact conditions (1, 2, 3a; 3b reported without a verdict) and supports `--leave-out-failed`.
+- **Concurrency and budget.** `--workers 16`, `--cloud-slots 32`, `--local-slots 24`, `--budget 30` over the smoke, the full run, and any backend-failure rerun.
+- **Everything else is Amendment 26's:** the merged library at `c9c1679`, the frozen `s2long3` set (`9d704ce3...`), the local `Qwen3.5-4B` BF16 8K server, the three schemes (`MT-planned`, `A4`, `A3-8K-own`), `--fixed-owners`, `--repeat 3`, `--repair-rounds 3`, `--canonical-replay`, the backend-failure and rerun rules, and the graduation conditions.
+
+**Runs.**
+- **Smoke, before the run, and not read:** `grad-long3-nbis-smoke`, all three schemes once on `s2-long-a01-fleet-servicing` (`--run grad-long3-nbis-smoke --arms MT-planned,A4,A3-8K-own --set s2long --limit-sessions 1 --repeat 1 --repair-rounds 3 --canonical-replay --cloud-backend nebius --fixed-owners --workers 3 --budget 30 --spent 0`). Checks:
+  - every session writes a row without a session error, and `MT-planned` without a thread error;
+  - `MT-planned` records 0 transfers, assignments or report entries, and at least one peer summary for the edge;
+  - `manifest.json` names the clean commit and records `fixed_owners`, `cloud_backend: "nebius"`, `cloud_model`, `cloud_window: 1048576`, and `fork_effort: "default"`;
+  - cloud prefix caching hits (`cached > 0` in the ledger) and per-session cost stays within the `$30` budget for 108 rows.
+  - If the smoke shows a protocol defect, missing cache hits, or unviable cost/quality, a note under this amendment records any adjustment before `grad-long3-nbis` starts.
+- **Full run:** `grad-long3-nbis` on `s2long3` (`--run grad-long3-nbis --arms MT-planned,A4,A3-8K-own --set s2long3 --repeat 3 --repair-rounds 3 --canonical-replay --cloud-backend nebius --fixed-owners --workers 16 --cloud-slots 32 --local-slots 24 --budget 30 --spent <smoke>`), run from a clean checkout at the commit that adds this amendment, with a binary built at that commit.
+- **Rerun (if needed):** `grad-long3-nbis-r` on the same commit and binary with `--only`, read via `stage0 graduation --amendment 27 --runs grad-long3-nbis,grad-long3-nbis-r` (or with `--leave-out-failed` if a rerun session fails again).
+
+**Limits, beyond Amendment 26's.**
+- **Different cloud model family.** `DeepSeek-V4.1-Flash-1017` replaces `gpt-6-luna`, so absolute scores and costs are not directly comparable to Amendments 23 to 25. Passing here validates Main Thread on new tasks and a second cloud model family.
+- **Shared public endpoint.** Nebius Token Factory's public endpoint runs on shared multi-replica capacity (`us-north1`, subject to routing changes); latency and prefix-cache hit rate may vary across the run.
+- **Brief reasoning effort.** Skipping `configuration_update` means `A4` briefs run at the model's default reasoning setting rather than low effort, matching `MT-planned`'s forks (which already ran at default effort).
