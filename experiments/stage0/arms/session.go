@@ -35,6 +35,7 @@ type Env struct {
 	CloudSkipEffortUpdate      bool
 	CloudPromptCacheKey        bool
 	CloudHaltOnAuthOrRateLimit bool
+	CloudChatCompletions       bool
 	LocalURL, LocalModel string
 	CloudSlots           *lab.Slots
 	LocalSlots           *lab.Slots
@@ -75,7 +76,7 @@ func (e *Env) cloudTransport(arm, session string, canaries []string) *lab.Cloud 
 		Slots: e.CloudSlots, Prices: e.CloudPrices, Canaries: canaries, Dump: e.Dump,
 		CanonicalReplay: canonicalReplay, Subscription: e.Subscription,
 		SkipEffortUpdate: e.CloudSkipEffortUpdate, PromptCacheKey: e.CloudPromptCacheKey,
-		HaltOnAuthOrRateLimit: e.CloudHaltOnAuthOrRateLimit,
+		HaltOnAuthOrRateLimit: e.CloudHaltOnAuthOrRateLimit, ChatCompletions: e.CloudChatCompletions,
 	})
 }
 

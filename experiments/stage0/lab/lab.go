@@ -336,12 +336,17 @@ type Options struct {
 	// set this so briefs and forks stay on the endpoint's default reasoning setting.
 	SkipEffortUpdate bool
 	// PromptCacheKey attaches a deterministic per-(arm, session) prompt_cache_key field
-	// to outbound cloud Responses requests so shared endpoints can route a session to the
+	// to outbound cloud requests so shared endpoints can route a session to the
 	// same cache replica. Subscription mode already injects this in subscriptionBody.
 	PromptCacheKey bool
 	// HaltOnAuthOrRateLimit halts the ledger on a 401/403 or a 429 that outlasts retries,
 	// matching subscription mode's stop rule for non-subscription cloud backends.
 	HaltOnAuthOrRateLimit bool
+	// ChatCompletions routes cloud traffic through OpenAIChatModel (/v1/chat/completions)
+	// instead of OpenAIResponseModel (/v1/responses). Used by --cloud-backend nebius
+	// because Nebius's /v1/responses gateway wraps input items as lower-priority untrusted
+	// data on DeepSeek-V4.1-Flash-1017 (prereg.md, Amendment 27).
+	ChatCompletions bool
 }
 
 func (o *Options) next() http.RoundTripper {

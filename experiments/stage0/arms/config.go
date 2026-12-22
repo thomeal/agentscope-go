@@ -359,6 +359,9 @@ func Budgets() map[string]any {
 	if CloudBackend != "" {
 		b["cloud_backend"] = CloudBackend
 	}
+	if CloudBackend == "nebius" {
+		b["cloud_api"] = "chat_completions"
+	}
 	if CloudModel != "" {
 		b["cloud_model"] = CloudModel
 	}

@@ -282,6 +282,8 @@ func TestRunRefusesBadConfigurations(t *testing.T) {
 		{"nebius with explicit gpt-6-luna", []string{"--run", "x", "--arms", "A4", "--set", "s2long3", "--cloud-backend", "nebius", "--cloud-model", "gpt-6-luna", "--budget", "1"}, "no prices registered"},
 		{"nebius with empty cloud url", []string{"--run", "x", "--arms", "A4", "--set", "s2long3", "--cloud-backend", "nebius", "--cloud-url", "", "--budget", "1"}, "--cloud-url"},
 		{"nebius with classifier", []string{"--run", "x", "--arms", "MT-hybrid", "--set", "s2", "--cloud-backend", "nebius", "--budget", "1"}, "runs no classifier"},
+		{"nebius with T1", []string{"--run", "x", "--arms", "T1", "--set", "s2", "--cloud-backend", "nebius", "--budget", "1"}, "does not support T1"},
+		{"nebius with CBench", []string{"--run", "x", "--arms", "C0", "--set", "cpilot", "--cloud-backend", "nebius", "--budget", "1"}, "does not support T1 or CBench"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errb bytes.Buffer
@@ -504,7 +506,7 @@ func TestNebiusBackendWiresKeyPricesManifestAndGraduation27(t *testing.T) {
 		t.Fatal(err)
 	}
 	var gotAuth, gotModel, gotCacheKey string
-	var sawEffortUpdate bool
+	var sawResponses, sawEffortUpdate bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
@@ -514,16 +516,21 @@ func TestNebiusBackendWiresKeyPricesManifestAndGraduation27(t *testing.T) {
 		case "/tokenize":
 			_, _ = w.Write([]byte(`{"count":10}`))
 		case "/v1/responses":
-			gotAuth = r.Header.Get("Authorization")
-			if bytes.Contains(raw, []byte("configuration_update")) {
-				sawEffortUpdate = true
-			}
+			sawResponses = true
+			http.Error(w, "unexpected /v1/responses call", http.StatusBadRequest)
+		case "/v1/chat/completions":
 			var req map[string]any
 			_ = json.Unmarshal(raw, &req)
-			gotModel, _ = req["model"].(string)
-			gotCacheKey, _ = req["prompt_cache_key"].(string)
-			_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":200,"cache_write_tokens":700},"output_tokens":100}}`))
-		case "/v1/chat/completions":
+			if req["model"] == nebiusCloudModel {
+				gotAuth = r.Header.Get("Authorization")
+				if bytes.Contains(raw, []byte("configuration_update")) {
+					sawEffortUpdate = true
+				}
+				gotModel, _ = req["model"].(string)
+				gotCacheKey, _ = req["prompt_cache_key"].(string)
+				_, _ = w.Write([]byte(`{"id":"chatcmpl-c","choices":[{"index":0,"message":{"role":"assistant","content":"ok","reasoning":"r"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"prompt_tokens_details":{"cached_tokens":200,"created_cache_tokens":700},"completion_tokens_details":{"reasoning_tokens":30}}}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":1}}`))
 		default:
 			http.NotFound(w, r)
@@ -541,6 +548,9 @@ func TestNebiusBackendWiresKeyPricesManifestAndGraduation27(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := realMain(args, &out, &errb); code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, errb.String(), out.String())
+	}
+	if sawResponses {
+		t.Error("nebius backend called /v1/responses instead of /v1/chat/completions")
 	}
 	if gotAuth != "Bearer "+nebiusKey {
 		t.Errorf("Authorization = %q, want Bearer key", gotAuth)
@@ -563,7 +573,8 @@ func TestNebiusBackendWiresKeyPricesManifestAndGraduation27(t *testing.T) {
 	if err := json.Unmarshal(rawManifest, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Budgets["cloud_backend"] != "nebius" || m.Budgets["cloud_model"] != nebiusCloudModel ||
+	if m.Budgets["cloud_backend"] != "nebius" || m.Budgets["cloud_api"] != "chat_completions" ||
+		m.Budgets["cloud_model"] != nebiusCloudModel ||
 		m.Budgets["cloud_window"] != float64(arms.NebiusWindow) || m.Budgets["fork_effort"] != "default" {
 		t.Errorf("manifest budgets = %+v", m.Budgets)
 	}
@@ -622,7 +633,7 @@ func TestNebiusAuthErrorHaltsWithExit3DropsRowsAndScrubsEveryOutput(t *testing.T
 			_, _ = w.Write([]byte(`{"data":[{"id":"qwen","max_model_len":8192}]}`))
 		case "/tokenize":
 			_, _ = w.Write([]byte(`{"count":10}`))
-		case "/v1/responses":
+		case "/v1/chat/completions":
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"error":{"message":"invalid bearer ` + nebiusKey + `"}}`))
 		default:

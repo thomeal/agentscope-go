@@ -15,8 +15,8 @@ import (
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/model"
 )
 
-// Cloud is the OpenAI Responses transport for one participant in one session.
-// It keeps the last completed main exchange, which is what a fork replays.
+// Cloud is the cloud model transport for one participant in one session.
+// In Responses mode it keeps the last completed main exchange, which is what a fork replays.
 type Cloud struct {
 	o Options
 
@@ -35,12 +35,21 @@ func NewCloud(o Options) *Cloud {
 	return &Cloud{o: o}
 }
 
-// ChatModel builds the real Responses adapter over this transport.
+// ChatModel builds the cloud adapter over this transport: OpenAI Chat Completions
+// when ChatCompletions is set, otherwise OpenAI Responses.
 func (c *Cloud) ChatModel() (model.ChatModel, error) {
 	key := c.o.APIKey
 	if c.o.Subscription != nil {
 		// The adapter requires a key; post replaces its Authorization with the login's.
 		key = "subscription"
+	}
+	if c.o.ChatCompletions {
+		return model.NewOpenAIChatModel(model.OpenAIConfig{
+			APIKey:     key,
+			BaseURL:    strings.TrimRight(c.o.BaseURL, "/"),
+			Model:      c.o.Model,
+			HTTPClient: &http.Client{Transport: c},
+		})
 	}
 	return model.NewOpenAIResponseModel(&model.OpenAIResponseConfig{
 		APIKey:     key,
@@ -61,6 +70,42 @@ func (c *Cloud) RoundTrip(r *http.Request) (*http.Response, error) {
 	var body map[string]any
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, fmt.Errorf("lab: request is not JSON: %w", err)
+	}
+	if c.o.ChatCompletions {
+		if c.o.CanonicalReplay {
+			c.canonicalReplayChat(body)
+		}
+		if limit, ok := ctx.Value(limitKey).(int); ok && limit > 0 {
+			delete(body, "max_tokens")
+			body["max_completion_tokens"] = limit
+		}
+		role := roleOf(ctx, body)
+		ex, _, err := c.send(ctx, r.URL.String(), r.Header, body, role)
+		if err != nil {
+			if errors.Is(err, ErrBudget) || ctx.Err() != nil {
+				return nil, err
+			}
+			// Strip net.Error.Timeout so OpenAIChatModel's httpx retry loop does not
+			// multiply postTries's retries or append extra failed ledger rows.
+			return nil, fmt.Errorf("lab: cloud request failed: %s", redactKey(err.Error(), c.o.APIKey))
+		}
+		if ex.status == http.StatusOK {
+			var parsed map[string]any
+			if json.Unmarshal(ex.body, &parsed) == nil {
+				c.recordCloudChatCalls(parsed)
+			}
+		} else if ex.status == http.StatusTooManyRequests || ex.status >= 500 {
+			// post already ran every retry and booked the ledger row; returning a
+			// retryable HTTP status would make httpx.DoJSONRequest sleep Retry-After
+			// and multiply attempts by 3x.
+			if c.o.Ledger != nil && c.o.Ledger.OverBudget() {
+				return nil, ErrBudget
+			}
+			return nil, fmt.Errorf("lab: cloud returned HTTP %d: %s", ex.status, redactKey(string(ex.body), c.o.APIKey))
+		} else if ex.status >= 400 && c.o.Ledger != nil && c.o.Ledger.OverBudget() {
+			return nil, ErrBudget
+		}
+		return rebuilt(r, ex), nil
 	}
 	prepareResponses(body)
 	if c.o.CanonicalReplay {
@@ -159,6 +204,76 @@ func (c *Cloud) recordCloudCalls(parsed map[string]any) {
 			ids = append(ids, id)
 		}
 	}
+	c.addCloudCallIDs(ids)
+}
+
+func (c *Cloud) canonicalReplayChat(body map[string]any) {
+	msgs, _ := body["messages"].([]any)
+	if len(msgs) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, item := range msgs {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		tcs, _ := m["tool_calls"].([]any)
+		for _, tcItem := range tcs {
+			tc, ok := tcItem.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := tc["id"].(string)
+			if !strings.HasPrefix(id, localCallPrefix) {
+				continue
+			}
+			if _, own := c.cloudCallIDs[id]; own {
+				continue
+			}
+			fn, ok := tc["function"].(map[string]any)
+			if !ok {
+				continue
+			}
+			args, _ := fn["arguments"].(string)
+			if out, ok := canonicalJSON(args); ok {
+				fn["arguments"] = out
+			}
+		}
+	}
+}
+
+func (c *Cloud) recordCloudChatCalls(parsed map[string]any) {
+	choices, _ := parsed["choices"].([]any)
+	if len(choices) == 0 {
+		return
+	}
+	var ids []string
+	for _, ch := range choices {
+		cm, ok := ch.(map[string]any)
+		if !ok {
+			continue
+		}
+		msg, ok := cm["message"].(map[string]any)
+		if !ok {
+			continue
+		}
+		tcs, _ := msg["tool_calls"].([]any)
+		for _, tcItem := range tcs {
+			tc, ok := tcItem.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, _ := tc["id"].(string); id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	c.addCloudCallIDs(ids)
+}
+
+func (c *Cloud) addCloudCallIDs(ids []string) {
 	if len(ids) == 0 {
 		return
 	}
@@ -216,7 +331,11 @@ func (c *Cloud) send(ctx context.Context, url string, hdr http.Header, body map[
 		c.record(row)
 		return ex, out, err
 	}
-	fillCloudRow(&row, ex.body, c.o.Prices, c.o.APIKey)
+	if c.o.ChatCompletions {
+		fillCloudChatRow(&row, ex.body, c.o.Prices, c.o.APIKey)
+	} else {
+		fillCloudRow(&row, ex.body, c.o.Prices, c.o.APIKey)
+	}
 	c.record(row)
 	if c.o.Dump != nil {
 		c.o.Dump(c.o.Arm, c.o.Session, SideCloud, role, out, ex.body)
@@ -272,6 +391,46 @@ func fillCloudRow(row *Row, respBody []byte, p Prices, key string) {
 		row.Cached, row.Write = intOf(d["cached_tokens"]), intOf(d["cache_write_tokens"])
 	}
 	if d, ok := u["output_tokens_details"].(map[string]any); ok {
+		row.Reasoning = intOf(d["reasoning_tokens"])
+	}
+	row.CostUSD = p.Cost(row.Input, row.Cached, row.Write, row.Output)
+}
+
+func fillCloudChatRow(row *Row, respBody []byte, p Prices, key string) {
+	if row.HTTP >= 400 {
+		row.Error = redactKey(string(respBody), key)
+		row.Overflow = model.IsContextLimitExceeded(errors.New(string(respBody)))
+		return
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		row.Error = "response is not JSON"
+		row.UsageMissing = true
+		return
+	}
+	if cs, ok := parsed["choices"].([]any); ok && len(cs) > 0 {
+		if ch, ok := cs[0].(map[string]any); ok {
+			row.Status, _ = ch["finish_reason"].(string)
+			if row.Status == "length" {
+				row.Incomplete = "length"
+			}
+		}
+	}
+	u, ok := parsed["usage"].(map[string]any)
+	if !ok {
+		row.UsageMissing = true
+		return
+	}
+	row.Input, row.Output = intOf(u["prompt_tokens"]), intOf(u["completion_tokens"])
+	if d, ok := u["prompt_tokens_details"].(map[string]any); ok {
+		row.Cached = intOf(d["cached_tokens"])
+		if w := intOf(d["created_cache_tokens"]); w > 0 {
+			row.Write = w
+		} else {
+			row.Write = intOf(d["cache_write_tokens"])
+		}
+	}
+	if d, ok := u["completion_tokens_details"].(map[string]any); ok {
 		row.Reasoning = intOf(d["reasoning_tokens"])
 	}
 	row.CostUSD = p.Cost(row.Input, row.Cached, row.Write, row.Output)
@@ -334,6 +493,9 @@ type ForkResult struct {
 // main request is byte-identical, tools stay in place and tool_choice "none"
 // stops the fork from calling them. It never touches the snapshot.
 func (c *Cloud) Fork(ctx context.Context, snap *Snapshot, req ForkRequest) (ForkResult, error) {
+	if c.o.ChatCompletions {
+		return ForkResult{}, errors.New("lab: Fork requires the Responses API")
+	}
 	var body map[string]any
 	if err := json.Unmarshal(snap.Body, &body); err != nil {
 		return ForkResult{}, err
@@ -424,6 +586,9 @@ const strayFeedback = "Not accepted: nothing was submitted. No other tool is ava
 // later round's failure only ends the loop, and only a budget stop or a cancellation is an
 // error then.
 func (c *Cloud) ForkSubmit(ctx context.Context, snap *Snapshot, req ForkRequest, check Check, maxBounces int) (SubmitResult, error) {
+	if c.o.ChatCompletions {
+		return SubmitResult{}, errors.New("lab: ForkSubmit requires the Responses API")
+	}
 	var body map[string]any
 	if err := json.Unmarshal(snap.Body, &body); err != nil {
 		return SubmitResult{}, err
@@ -578,6 +743,9 @@ func parseFork(raw []byte) (ForkResult, error) {
 
 // Cold sends one stateless request outside any session prefix. C7 uses it.
 func (c *Cloud) Cold(ctx context.Context, role, system, user string, limit int) (ForkResult, error) {
+	if c.o.ChatCompletions {
+		return ForkResult{}, errors.New("lab: Cold requires the Responses API")
+	}
 	body := map[string]any{
 		"model":        c.o.Model,
 		"instructions": system,

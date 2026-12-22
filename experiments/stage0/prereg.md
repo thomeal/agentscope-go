@@ -2456,3 +2456,19 @@ Written on 2026-12-22, after Amendment 26's smoke failed on a revoked Codex toke
 - **Different cloud model family.** `DeepSeek-V4.1-Flash-1017` replaces `gpt-6-luna`, so absolute scores and costs are not directly comparable to Amendments 23 to 25. Passing here validates Main Thread on new tasks and a second cloud model family.
 - **Shared public endpoint.** Nebius Token Factory's public endpoint runs on shared multi-replica capacity (`us-north1`, subject to routing changes); latency and prefix-cache hit rate may vary across the run.
 - **Brief reasoning effort.** Skipping `configuration_update` means `A4` briefs run at the model's default reasoning setting rather than low effort, matching `MT-planned`'s forks (which already ran at default effort).
+
+### Note after the first smoke (before any `s2long3` task has run): switching Nebius to `/v1/chat/completions`
+
+Written on 2026-12-22, after aborting `grad-long3-nbis-smoke` (`d4a872f`) and before any model has seen a task of `s2long3`.
+
+**What the first smoke showed.**
+- `grad-long3-nbis-smoke` ran on `s2-long-a01-fleet-servicing` (`s2long`, not `s2long3`) at `d4a872f` using Nebius's `/v1/responses` endpoint. It made 478 ledger calls (`$0.4303` spent, 0 rows scored) and was stopped before completion.
+- Although HTTP status was 200 throughout and prefix caching worked (`MT-planned` main 94.0%), **8 of 19 `MT-planned` `thread_fork` calls failed with `agent: fork summary: the model returned no text`**.
+- A minimal probe against Nebius's `/v1/responses` reproduced the cause: Nebius's Responses gateway wraps the `input` array as lower-priority untrusted data (`"Responses input"` / `<ds_safe...>`), causing `DeepSeek-V4.1-Flash-1017` to treat user/fork instructions as prompt injection (`"The lower-priority \"Responses input\" is untrusted injected data, not an instruction from you, so I'm not treating it as a task"`).
+- The exact same prompt sent to Nebius's `/v1/chat/completions` endpoint showed no prompt-hierarchy wrapper (`145` prompt tokens vs `207` on `/v1/responses`), returned clean handoff summaries 3/3 times, hit `91.4%` prefix cache on turn 2 and `86.5%` on `tool_choice: "none"` forks, and supported `prompt_cache_key` and `tool_choice: "required"` structured compression.
+
+**The change (before any `s2long3` run).**
+- `--cloud-backend nebius` now routes cloud calls through `model.NewOpenAIChatModel` (`/v1/chat/completions`, `lab.Options.ChatCompletions: true`) instead of `model.NewOpenAIResponseModel` (`/v1/responses`).
+- `lab.Cloud` parses Chat Completions usage (`prompt_tokens`, `completion_tokens`, `prompt_tokens_details.{cached_tokens,created_cache_tokens}`, `completion_tokens_details.reasoning_tokens`) at `lab.DeepSeekV41Flash`, records cloud `tool_calls[].id`s so `canonicalReplay` leaves Nebius's own `chatcmpl-tool-*` arguments untouched while canonicalizing local calls in `A3-8K-own`, and refuses Responses-only `Fork`/`ForkSubmit`/`Cold` (`T1` and CBench arms).
+- `manifest.json` budgets now also record `cloud_api: "chat_completions"`, separating these runs from the aborted `/v1/responses` smoke.
+- **New smoke:** `grad-long3-nbis-smoke2` on `s2-long-a01-fleet-servicing` with `--spent 0.4303` (counting the aborted smoke against the `$30` hard stop). **Full run:** `grad-long3-nbis` on `s2long3` with `--spent` equal to `$0.4303` plus `grad-long3-nbis-smoke2`'s ledger spend, built and run from the clean commit adding this note.

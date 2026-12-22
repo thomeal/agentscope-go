@@ -211,7 +211,7 @@ func parseRunFlags(args []string, out io.Writer) (*runFlags, error) {
 	fs.StringVar(&f.envPath, "env", ".env", "file holding OPENAI_API_KEY")
 	fs.StringVar(&f.localURL, "local-url", "http://127.0.0.1:8000", "vLLM base URL")
 	fs.StringVar(&f.localModel, "local-model", "Qwen3.5-4B", "served local model name")
-	fs.StringVar(&f.cloudURL, "cloud-url", defaultCloudURL, "Responses API base URL")
+	fs.StringVar(&f.cloudURL, "cloud-url", defaultCloudURL, "cloud API base URL")
 	fs.StringVar(&f.cloudModel, "cloud-model", defaultCloudModel, "cloud model")
 	fs.Uint64Var(&f.seed, "seed", 1, "seed of the job order")
 	fs.DurationVar(&f.sessionTimeout, "session-timeout", 3*time.Hour, "timeout of one (arm, session) pair")
@@ -233,7 +233,7 @@ func parseRunFlags(args []string, out io.Writer) (*runFlags, error) {
 	fs.StringVar(&f.mtRoute, "mt-route", "", "smoke runs on the s2 tuning set only: send every MT-hybrid query to edge or cloud")
 	fs.StringVar(&f.subscription, "subscription", "", "send cloud traffic through this Codex login file (auth.json under CODEX_HOME) instead of OPENAI_API_KEY; the cloud window becomes 272K")
 	fs.Float64Var(&f.creditsFloor, "credits-floor", 0, "with --subscription, halt the run once the backend reports a credit balance below this")
-	fs.StringVar(&f.cloudBackend, "cloud-backend", "", "named cloud backend: nebius (Token Factory Responses API using NBIS_API_KEY)")
+	fs.StringVar(&f.cloudBackend, "cloud-backend", "", "named cloud backend: nebius (Token Factory Chat Completions API using NBIS_API_KEY)")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -271,6 +271,8 @@ func parseRunFlags(args []string, out io.Writer) (*runFlags, error) {
 		return nil, errors.New("--cloud-backend cannot be combined with --subscription")
 	case f.cloudBackend == "nebius" && (f.classifierList != "" || strings.HasPrefix(f.set, "s3") || (listed(f.armList, arms.ArmMTHybrid) && f.mtRoute == "")):
 		return nil, errors.New("--cloud-backend nebius runs no classifier: OpenAI Decisions uses the Platform API")
+	case f.cloudBackend == "nebius" && (listed(f.armList, arms.ArmT1) || listed(f.armList, arms.ArmT1Read) || f.set == "cpilot" || f.set == "cacceptance"):
+		return nil, errors.New("--cloud-backend nebius uses Chat Completions and does not support T1 or CBench arms")
 	case f.subscription == "" && seen["cloud-url"] && !strings.HasPrefix(f.cloudURL, "http://") && !strings.HasPrefix(f.cloudURL, "https://"):
 		return nil, fmt.Errorf("--cloud-url %q must start with http:// or https://", f.cloudURL)
 	}
@@ -721,7 +723,7 @@ func cmdRun(args []string, stdout io.Writer) (bool, error) {
 	var key string
 	var sub *lab.Subscription
 	var cloudPrices lab.Prices
-	var skipEffortUpdate, promptCacheKey, haltOnAuthOrRateLimit bool
+	var skipEffortUpdate, promptCacheKey, haltOnAuthOrRateLimit, chatCompletions bool
 	switch {
 	case f.subscription != "":
 		sub = &lab.Subscription{AuthPath: f.subscription, CreditsFloor: f.creditsFloor}
@@ -735,7 +737,7 @@ func cmdRun(args []string, stdout io.Writer) (bool, error) {
 		}
 		arms.CloudWindow, arms.CloudBackend, arms.CloudModel = arms.NebiusWindow, "nebius", f.cloudModel
 		cloudPrices = nebiusPrices[f.cloudModel]
-		skipEffortUpdate, promptCacheKey, haltOnAuthOrRateLimit = true, true, true
+		skipEffortUpdate, promptCacheKey, haltOnAuthOrRateLimit, chatCompletions = true, true, true, true
 	default:
 		if key, err = arms.ReadAPIKey(f.envPath); err != nil {
 			return false, err
@@ -777,7 +779,8 @@ func cmdRun(args []string, stdout io.Writer) (bool, error) {
 		CloudURL: f.cloudURL, CloudModel: f.cloudModel, APIKey: key, Subscription: sub,
 		CloudPrices: cloudPrices, CloudSkipEffortUpdate: skipEffortUpdate,
 		CloudPromptCacheKey: promptCacheKey, CloudHaltOnAuthOrRateLimit: haltOnAuthOrRateLimit,
-		LocalURL: f.localURL, LocalModel: f.localModel,
+		CloudChatCompletions: chatCompletions,
+		LocalURL:             f.localURL, LocalModel: f.localModel,
 		CloudSlots: lab.NewSlots(f.cloudSlots), LocalSlots: lab.NewSlots(f.localSlots),
 		Tokens: lab.NewTokenizer(f.localURL, f.localModel),
 	}
