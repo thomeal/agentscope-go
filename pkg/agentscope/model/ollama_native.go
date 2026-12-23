@@ -190,14 +190,19 @@ func (m *OllamaNativeChatModel) buildRequest(msgs []*message.Msg, callOpts *Call
 	if len(callOpts.Tools) > 0 {
 		tools := callOpts.Tools
 		if tc := callOpts.ToolChoice; tc != nil {
-			// The native endpoint has no tool_choice field: a whitelist filters
-			// the sent tools, while a mode cannot be expressed — "auto" matches
-			// the native default and needs no warning.
-			if tc.Mode != "" && tc.Mode != "auto" {
-				logrus.WithField("mode", tc.Mode).Warn("ollama native: tool_choice mode is not supported by the native endpoint and was not sent")
-			}
-			if len(tc.Tools) > 0 {
-				tools = filterToolSchemas(tools, tc.Tools)
+			// The native endpoint has no tool_choice field: "none" disables
+			// tools by omitting them, a whitelist filters the sent tools, and
+			// "auto" matches the native default. Any other mode cannot be
+			// expressed on the wire.
+			if tc.Mode == "none" {
+				tools = nil
+			} else {
+				if tc.Mode != "" && tc.Mode != "auto" {
+					logrus.WithField("mode", tc.Mode).Warn("ollama native: tool_choice mode is not supported by the native endpoint and was not sent")
+				}
+				if len(tc.Tools) > 0 {
+					tools = filterToolSchemas(tools, tc.Tools)
+				}
 			}
 		}
 		reqBody.Tools = tools

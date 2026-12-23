@@ -270,13 +270,15 @@ type Reading struct {
 	CostVsA3 bool
 }
 
-// Readings are the registered readings: Amendment 23's on the second long set, and
-// Amendments 26 and 27 on the third, which report 3b without reading it, as Amendments 24
+// Readings are the registered readings: Amendment 23's on the second long set,
+// Amendments 26 and 27 on the third, and Amendment 28's post-fix replication on
+// the third; all s2long3 readings report 3b without reading it, as Amendments 24
 // and 25 did.
 var Readings = map[int]Reading{
 	23: {Amendment: 23, Set: "s2long2", CostVsA3: true},
 	26: {Amendment: 26, Set: "s2long3"},
 	27: {Amendment: 27, Set: "s2long3"},
+	28: {Amendment: 28, Set: "s2long3"},
 }
 
 // CheckGraduation refuses runs the reading cannot pool: rows of a set other than rd's, a

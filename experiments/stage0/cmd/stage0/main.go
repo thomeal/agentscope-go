@@ -40,7 +40,7 @@ const usage = `usage:
              [--classifiers decisions,piccolo,jev --piccolo-url URL --piccolo-model NAME] [--routes FILE]
   stage0 route-tasks --run NAME --set s2|s2acceptance|s2long|s2long2|s2long3 --classifiers decisions|piccolo|jev --theta T --budget USD --spent USD
   stage0 report --runs a,b --out dir [--theta decisions/R2=0.7,decisions/R3=0.8]
-  stage0 graduation --runs a,b [--amendment 23|26|27] [--leave-out-failed] [--json FILE]
+  stage0 graduation --runs a,b [--amendment 23|26|27|28] [--leave-out-failed] [--json FILE]
 `
 
 const defaultRunsDir = "experiments/stage0/runs"
@@ -101,8 +101,8 @@ func cmdGraduation(args []string, stdout io.Writer) error {
 	fs.SetOutput(stdout)
 	runs := fs.String("runs", "", "comma-separated runs, later ones replacing earlier rows")
 	jsonPath := fs.String("json", "", "also write the reading as JSON to this file")
-	amendment := fs.Int("amendment", 23, "the amendment whose reading to take: 23 (s2long2), 26 or 27 (s2long3)")
-	leaveOut := fs.Bool("leave-out-failed", false, "Amendments 26 and 27 only, after the rerun: leave out the sessions that still have a backend failure")
+	amendment := fs.Int("amendment", 23, "the amendment whose reading to take: 23 (s2long2), 26, 27 or 28 (s2long3)")
+	leaveOut := fs.Bool("leave-out-failed", false, "Amendments 26, 27 and 28 only, after the rerun: leave out the sessions that still have a backend failure")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -113,7 +113,7 @@ func cmdGraduation(args []string, stdout io.Writer) error {
 	if !ok {
 		return fmt.Errorf("graduation: no reading is registered for Amendment %d", *amendment)
 	}
-	if *leaveOut && rd.Amendment != 26 && rd.Amendment != 27 {
+	if *leaveOut && rd.Amendment != 26 && rd.Amendment != 27 && rd.Amendment != 28 {
 		return fmt.Errorf("graduation: --leave-out-failed is Amendment 26's rule, not Amendment %d's", rd.Amendment)
 	}
 	d, err := report.Load(strings.Split(runDirs(*runs), ",")...)
@@ -675,9 +675,9 @@ func gitCommit() string {
 		return "unknown"
 	}
 	commit := strings.TrimSpace(string(out))
-	// The pathspec is from the repository's root, and any line counts: an untracked or
-	// deleted file changes what ran as much as an edited one.
-	if status, err := exec.Command("git", "status", "--porcelain", "--", ":/experiments/stage0").Output(); err == nil && strings.TrimSpace(string(status)) != "" {
+	// The pathspec covers both the harness and library code it executes: an untracked or
+	// edited file in pkg/ or go.mod changes what ran as much as one in experiments/stage0.
+	if status, err := exec.Command("git", "status", "--porcelain", "--", ":/experiments/stage0", ":/pkg", ":/go.mod", ":/go.sum").Output(); err == nil && strings.TrimSpace(string(status)) != "" {
 		return commit + "-dirty"
 	}
 	return commit

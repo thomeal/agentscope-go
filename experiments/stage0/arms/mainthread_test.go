@@ -11,9 +11,11 @@ import (
 	"github.com/agentscope-ai/agentscope-go/v2/experiments/stage0/corpus"
 	"github.com/agentscope-ai/agentscope-go/v2/experiments/stage0/lab"
 	"github.com/agentscope-ai/agentscope-go/v2/experiments/stage0/s2"
+	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/agent"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/classifier"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/message"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/model"
+	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/permission"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/thread"
 	mtpart "github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/thread/participant"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/thread/route"
@@ -341,27 +343,86 @@ func TestScriptedRoute(t *testing.T) {
 	}
 }
 
-// roleModel records the ledger role each call would be booked under.
+// roleModel records the ledger role and ToolChoice each call would be booked under.
 type roleModel struct {
 	model.ChatModel
-	roles []string
+	roles   []string
+	choices []string
 }
 
-func (r *roleModel) Chat(ctx context.Context, _ []*message.Msg, _ ...model.CallOption) (*model.ChatResponse, error) {
+func (r *roleModel) Chat(ctx context.Context, _ []*message.Msg, opts ...model.CallOption) (*model.ChatResponse, error) {
+	var o model.CallOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	mode := ""
+	if o.ToolChoice != nil {
+		mode = o.ToolChoice.Mode
+	}
 	r.roles = append(r.roles, lab.RoleFrom(ctx))
-	return &model.ChatResponse{}, nil
+	r.choices = append(r.choices, mode)
+	return &model.ChatResponse{
+		Content: []message.ContentBlock{message.TextBlock{Type: "text", Text: "ok"}},
+		IsLast:  true,
+	}, nil
 }
 
-func TestForkTaggerMarksOnlyToolChoiceNone(t *testing.T) {
-	inner := &roleModel{}
-	f := forkTagger{inner}
-	ctx := context.Background()
-	_, _ = f.Chat(ctx, nil)
-	_, _ = f.Chat(ctx, nil, model.WithToolChoice(&model.ToolChoice{Mode: "auto"}))
-	_, _ = f.Chat(ctx, nil, model.WithToolChoice(&model.ToolChoice{Mode: "none"}))
-	want := []string{"", "", roleThreadFork}
-	if strings.Join(inner.roles, ",") != strings.Join(want, ",") {
-		t.Errorf("roles %q, want %q", inner.roles, want)
+func (r *roleModel) CountTokens([]*message.Msg, []model.ToolSchema) int { return 10 }
+
+func TestForkRoleParticipantTagsOnlyForkAndPreservesInterfaces(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(map[bool]string{false: "tool_choice_none", true: "keep_tool_choice"}[keep], func(t *testing.T) {
+			inner := &roleModel{}
+			desc := thread.Descriptor{Name: threadCloud, Zone: thread.ZoneCloud, Window: CloudWindow}
+			prep, err := mtpart.Prepare(desc, mtpart.PrepareOptions{Tools: []string{mtpart.ToolThreadRead}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := agent.NewUnifiedAgent(threadCloud, "sys", inner,
+				append([]agent.AgentOption{
+					agent.WithModelStreaming(false),
+					agent.WithPermissionContext(permission.NewContext(permission.ModeBypass)),
+				}, prep.Options()...)...,
+			)
+			cp, err := prep.Participant(mtpart.AgentConfig{
+				Descriptor:         desc,
+				Agent:              a,
+				KeepForkToolChoice: keep,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrapped := &forkRoleParticipant{cp}
+			var p thread.Participant = wrapped
+			if _, ok := p.(thread.Forker); !ok {
+				t.Fatal("forkRoleParticipant lost thread.Forker")
+			}
+			if _, ok := p.(thread.Releaser); !ok {
+				t.Fatal("forkRoleParticipant lost thread.Releaser")
+			}
+			ctx := context.Background()
+			if _, err := a.Reply(ctx, "turn 1"); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := wrapped.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := wrapped.Fork(ctx, snap, thread.ForkSpec{Prompt: "summarize"}); err != nil {
+				t.Fatal(err)
+			}
+			wantRoles := []string{"", roleThreadFork}
+			if !slices.Equal(inner.roles, wantRoles) {
+				t.Errorf("roles = %v, want %v", inner.roles, wantRoles)
+			}
+			wantChoice := "none"
+			if keep {
+				wantChoice = ""
+			}
+			if len(inner.choices) != 2 || inner.choices[1] != wantChoice {
+				t.Errorf("fork choice = %v, want [\"\" %q]", inner.choices, wantChoice)
+			}
+		})
 	}
 }
 

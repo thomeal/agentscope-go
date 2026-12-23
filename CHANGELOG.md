@@ -11,6 +11,27 @@ releases can be verified with `git log <prev-tag>..<tag> --oneline`.
 
 ## [Unreleased]
 
+### Fixed — forced final summary fork capture, tool-choice none, and Main Thread own-note scheduling
+
+- `UnifiedAgent` now sends the active toolkit schemas alongside
+  `ToolChoice: "none"` on its max-iterations forced final summary call and
+  suppresses `WithForkCapture` recording for that fallback call, keeping the
+  prompt prefix aligned with normal rounds and preventing subsequent
+  `ForkSnapshot`/`ForkSummary` calls from inheriting `ToolChoice: "none"` or
+  the ephemeral max-iterations reminder.
+- `GeminiChatModel` now maps `model.ToolChoice` to Gemini
+  `tool_config.function_calling_config` (`"none"` -> `"NONE"`, `"auto"` ->
+  `"AUTO"`, `"required"` / whitelist / named tool -> `"ANY"`), and
+  `OllamaNativeChatModel` omits `tools` without logging a warning when
+  `ToolChoice.Mode == "none"`.
+- `thread.Coordinator` now scales default `SummaryPolicy.OwnInit`
+  (`max(10000, CompactAt/2)`) and `OwnEvery` (`max(5000, CompactAt/16)`) with
+  the participant's reported compaction line (`OwnInit < 0` disables own
+  notes), avoiding unused own-note forks on large-window cloud models. When a
+  fork job runs both a peer summary and own notes, it runs the peer summary
+  first (unblocking waiting handovers as soon as it finishes) before starting
+  own notes sequentially.
+
 ### Fixed — file memory append boundaries
 
 - `FileStore` keeps a successful memory append readable after reopening a

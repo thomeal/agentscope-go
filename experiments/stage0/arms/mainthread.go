@@ -18,8 +18,6 @@ import (
 	classifieropenai "github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/classifier/openai"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/credential"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/event"
-	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/message"
-	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/model"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/permission"
 	"github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/thread"
 	mtpart "github.com/agentscope-ai/agentscope-go/v2/pkg/agentscope/thread/participant"
@@ -120,21 +118,16 @@ const (
 	roleThreadFork = "thread_fork"
 )
 
-// forkTagger books the cloud participant's forks under roleThreadFork. A fork
-// (agent.ForkSummary) is the one request the thread sends with tool choice "none"; every
-// other call keeps the transport's main role.
-type forkTagger struct{ model.ChatModel }
+// forkRoleParticipant wraps the cloud participant so its Fork calls are booked
+// under roleThreadFork regardless of KeepForkToolChoice, while normal replies
+// (including forcedFinalSummary) stay on lab.RoleMain. Embedding keeps every
+// optional interface Coordinator checks (Forker and Releaser).
+type forkRoleParticipant struct {
+	*mtpart.AgentParticipant
+}
 
-// Chat implements model.ChatModel.
-func (f forkTagger) Chat(ctx context.Context, msgs []*message.Msg, opts ...model.CallOption) (*model.ChatResponse, error) {
-	var o model.CallOptions
-	for _, opt := range opts {
-		opt(&o)
-	}
-	if o.ToolChoice != nil && o.ToolChoice.Mode == "none" {
-		ctx = lab.WithRole(ctx, roleThreadFork)
-	}
-	return f.ChatModel.Chat(ctx, msgs, opts...)
+func (p *forkRoleParticipant) Fork(ctx context.Context, snap thread.Snapshot, spec thread.ForkSpec) (thread.ForkOutput, error) {
+	return p.AgentParticipant.Fork(lab.WithRole(ctx, roleThreadFork), snap, spec)
 }
 
 // threadArm is one session of ArmMTHybrid or ArmMTRouted.
@@ -290,8 +283,12 @@ func newThreadArm(ctx context.Context, arm string, run *sessionRun) (*threadArm,
 	cloudTk := tool.NewToolkit(append(cloudPrep.Tools(), run.rec.workspaceTools(run.ws, corpus.SideCloud)...)...)
 	cloudCfg := agent.ContextConfig{ContextSize: CloudWindow}
 	cloudOpts := append(base(cloudState, cloudTk), agent.WithContextConfig(&cloudCfg))
-	cloudAgent := agent.NewUnifiedAgent(threadCloud, prompt(cloudDesc), forkTagger{cloudChat}, append(cloudOpts, cloudPrep.Options()...)...)
-	cloudP, err := cloudPrep.Participant(mtpart.AgentConfig{Descriptor: cloudDesc, Agent: cloudAgent})
+	cloudAgent := agent.NewUnifiedAgent(threadCloud, prompt(cloudDesc), cloudChat, append(cloudOpts, cloudPrep.Options()...)...)
+	cloudP, err := cloudPrep.Participant(mtpart.AgentConfig{
+		Descriptor:         cloudDesc,
+		Agent:              cloudAgent,
+		KeepForkToolChoice: e.CloudChatCompletions,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +310,7 @@ func newThreadArm(ctx context.Context, arm string, run *sessionRun) (*threadArm,
 	}
 	c, err := thread.NewCoordinator(ctx, thread.Config{
 		Store:        thread.NewMemoryStore(),
-		Participants: []thread.Participant{edgeP, cloudP},
+		Participants: []thread.Participant{edgeP, &forkRoleParticipant{cloudP}},
 		Router:       router,
 		// Stage 0's refresh and output limit; the window-share rule keeps its default.
 		Summaries: thread.SummaryPolicy{PeerTarget: threadEdge, PeerEvery: forkBRefresh, PeerMaxTokens: forkBLimit},
