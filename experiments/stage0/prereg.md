@@ -2505,3 +2505,17 @@ Written on 2026-12-23, after Amendment 27 failed Condition 3a (`1.668x`) and bef
 - **Cloud:** OpenAI Platform API (`https://api.openai.com/v1/responses`) using `OPENAI_API_KEY` from `.env`, model `gpt-6-luna` (`PlatformWindow = 1,050,000`, `lab.Luna` prices), keeping the local `Qwen3.5-4B` (BF16, 8K window on vLLM) unchanged.
 - **Smoke (before the full run):** `grad-long3-luna-smoke` on `s2-long-a01-fleet-servicing` (`--run grad-long3-luna-smoke --arms MT-planned,A4,A3-8K-own --set s2long --limit-sessions 1 --repeat 1 --repair-rounds 3 --canonical-replay --fixed-owners --workers 3 --budget 15 --spent 0`).
 - **Full run:** `grad-long3-luna` on `s2long3` (`--run grad-long3-luna --arms MT-planned,A4,A3-8K-own --set s2long3 --repeat 3 --repair-rounds 3 --canonical-replay --fixed-owners --workers 16 --cloud-slots 32 --local-slots 24 --budget 15 --spent <smoke>`), built and run from the clean commit introducing these fixes, read via `stage0 graduation --amendment 28 --runs grad-long3-luna` (with `--leave-out-failed` and optional `grad-long3-luna-r` rerun under Amendment 26's backend-failure rule).
+
+### Result of Amendment 28 (`grad-long3-luna`, commit `df7d246`)
+
+- `grad-long3-luna-smoke` completed 3/3 rows (`$0.1543`, 0 errors, `mt_thread_calls_fork_own = 0`, `thread_fork` cache hit `97.0%`, `MT-planned` `$0.0476` vs `A4` `$0.0683`).
+- `grad-long3-luna` completed all 108/108 rows in 1h 27m 51s (0 session errors, 0 backend failures, 9,202/9,202 cloud calls HTTP 200, total spend `$5.7840` in ledger / `$5.9383` incl. smoke).
+- **Verdict: PASS** (all 3 sub-conditions pass; `MT-planned` beat both baselines on all 12/12 tasks and had 0/36 build failures vs 2/36 for `A4` and 13/36 for `A3-8K-own`):
+  - Condition 1 (`MT-planned - A4` after repairs): **PASS**, `+12.73pp` (`86.07%` vs `73.34%`, 95% CI `[+5.46pp, +24.16pp]`; before repairs `+27.38pp`, `82.16%` vs `54.78%`, 95% CI `[+9.47pp, +46.73pp]`).
+  - Condition 2 (`MT-planned - A3-8K-own` after repairs): **PASS**, `+44.71pp` (`86.07%` vs `41.36%`, 95% CI `[+34.81pp, +54.22pp]`; before repairs `+58.22pp`, `82.16%` vs `23.94%`, 95% CI `[+44.59pp, +71.97pp]`).
+  - Condition 3a (`MT-planned / A4` session cost): **PASS**, `0.929x` (`$0.0498` vs `$0.0536`, 95% CI `[0.8529, 1.0178]`; before repairs `0.944x`, `$0.0497` vs `$0.0527`).
+  - Reported 3b (`MT-planned / A3-8K-own` session cost): `0.870x` (`$0.0498` vs `$0.0573`, 95% CI `[0.7526, 1.0105]`).
+- **Fix verification from ledger:**
+  - `MT-planned` `fork_own` calls dropped from `331` (Amendment 27) to **`0`**, with `261` `fork_peer` calls (`7.25/sess`, `0` failures) hitting **`97.1%`** prompt cache (`9,437,411 / 9,723,463` tokens cached) at `$0.00814/sess` (below `A4` `brief`'s `$0.01000/sess` across 305 calls).
+  - `MT-planned` `main` averaged `$0.04166/sess` (`96.6%` cache hit) vs `A4` `main`'s `$0.04361/sess` (`96.6%` cache hit).
+  - Mean session wall time: `MT-planned` `632.5s` vs `A3-8K-own` `728.8s` vs `A4` `852.8s`.
