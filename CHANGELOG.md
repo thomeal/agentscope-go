@@ -11,14 +11,15 @@ releases can be verified with `git log <prev-tag>..<tag> --oneline`.
 
 ## [Unreleased]
 
-### Changed — Main Thread promoted to Stable
+### Added — Behavior genome substrate
 
-- Promoted `pkg/agentscope/thread`, `pkg/agentscope/thread/participant`,
-  `pkg/agentscope/thread/route` and the opt-in `agent` thread seams from
-  Experimental to Stable in `STABILITY.md`, added the three `thread` packages
-  to `.github/scripts/api-compat.sh`, and recorded the merged-library live
-  evaluation results and scope boundaries in `docs/design/main-thread.md` and
-  `docs/main-thread.md`.
+- Experimental `genome` package reifies agent behavior into a versioned,
+  content-addressed `Genome` with fragment and manifest `Diff` and a `Parent`
+  lineage link (`Seal`, `Validate`, `VerifyID`). `GenomeDiff` carries a manifest
+  section (included in `Hash`) and a `ChangedKeys` helper; dependencies name the
+  fragment they back, and the `manifest.` key prefix is reserved. This is the
+  substrate for the self-evolving agent RFC (#306, item 1): reification and diff
+  only — no evolution, flow-type checking, promotion gate, or memory evolution yet.
 
 ### Added — Completed-reply checkpoint history
 
@@ -31,6 +32,16 @@ releases can be verified with `git log <prev-tag>..<tag> --oneline`.
 - The `truncated_tool_batch_rejected` event now reports `value.calls` (discarded
   call IDs and names in response order) and `value.count` instead of a null
   value. The event excludes tool arguments and results (#304).
+
+### Changed — Main Thread promoted to Stable
+
+- Promoted `pkg/agentscope/thread`, `pkg/agentscope/thread/participant`,
+  `pkg/agentscope/thread/route` and the opt-in `agent` thread seams from
+  Experimental to Stable in `STABILITY.md`, added the three `thread` packages
+  to `.github/scripts/api-compat.sh`, and recorded the five completed live
+  evaluations of the library, including the three that failed their
+  conditions, in `docs/design/main-thread.md` and `docs/main-thread.md`. Types
+  from packages that are not Stable keep their own tier.
 
 ## [v2.0.13] - 2026-12-21
 
