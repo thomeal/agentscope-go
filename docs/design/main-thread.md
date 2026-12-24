@@ -1,12 +1,11 @@
 # Main Thread design
 
-Status: design of the experimental `thread` packages as merged (#134, #140,
-#166). The [Main Thread guide](../main-thread.md) explains how to use them;
-this note explains why they are shaped the way they are, what they replace,
-how they behave across failures, and what is left open. Every exported
-identifier in these packages is EXPERIMENTAL. The repository tests are
-offline, with scripted models; the evidence section says what was measured
-and on what.
+Status: design of the Stable `thread` packages as merged (#134, #140, #166;
+see [STABILITY.md](../../STABILITY.md)). The [Main Thread guide](../main-thread.md)
+explains how to use them; this note explains why they are shaped the way they
+are, what they replace, how they behave across failures, and what is left open.
+The repository tests are offline, with scripted models; the evidence section
+records both the earlier prototype runs and the merged-library evaluations.
 
 Code references to the repository before these packages are to commit
 [`ce51d23`](https://github.com/agentscope-ai/agentscope-go/tree/ce51d23).
@@ -102,7 +101,7 @@ handoff. Each composition runs into one of the following.
 | A handover that does not return to the caller, and background work on the other side while the owner talks to the user | Replacing `managedtask` for fixed text tasks |
 | The cloud side may be a master with sub-agents, without changing the device's view | Real-time hardware control or physical safety guarantees |
 | The device can take over when the cloud is down | A privacy boundary. Every participant reads every entry ([design note](main-thread-privacy.md)) |
-| The thread packages are opt-in and EXPERIMENTAL; five default-behavior changes outside them are listed in section 18 | Verifying more than two top-level participants. The structure allows it; a few Coordinator and router tests use a third participant, but no test runs a full session with more than two |
+| The thread packages are opt-in and Stable ([STABILITY.md](../../STABILITY.md)); five default-behavior changes outside them are listed in section 18 | Verifying more than two top-level participants. The structure allows it; a few Coordinator and router tests use a third participant, but no test runs a full session with more than two |
 
 ## 3. Architecture
 
@@ -266,12 +265,13 @@ main context is never touched by a fork. The edge never forks.*
 
 A fork is the cloud's last request plus one appended instruction, with the
 same system prompt, tools and options and an output cap. A provider with
-prefix caching can therefore reuse the cached prefix. Small live tests in
-stage 0 saw such forks hit the cache on the OpenAI Responses API; this
-runtime has not measured it. The fork sends tool choice `none` by default. Some providers
-(Anthropic) invalidate cached blocks when the tool choice changes, so
-`KeepForkToolChoice` keeps the main request's tool choice and asks the model
-to rewrite if it calls a tool. `ForkGuard` runs the host's guardrail rules on
+prefix caching can therefore reuse the cached prefix. Merged-library runs on
+the OpenAI Responses API measured 97.1% cached input on peer forks (section
+17). The fork sends tool choice `none` by default. Some providers (Anthropic,
+and Chat Completions gateways whose chat template strips `tools` on
+`tool_choice: "none"`) invalidate cached blocks when the tool choice changes,
+so `KeepForkToolChoice` keeps the main request's tool choice and asks the
+model to rewrite if it calls a tool. `ForkGuard` runs the host's guardrail rules on
 every summary a fork writes, since a fork does not pass through the reply
 loop. A peer summary over 1.5 times its budget is sent back for one rewrite
 (`SummaryPolicy.MaxRewrites`); one still over it is cut in the middle and
@@ -777,6 +777,63 @@ On 12 long tasks (27 to 32 turns), as scored:
   planted private codes to the cloud. The merged packages have no privacy classes, so
   that result does not apply to it ([design note](main-thread-privacy.md)).
 
+### Merged-library evaluation (`s2long3`, Amendments 26–28)
+
+After the packages landed and the edge-handover reset rule (#226) and prompt
+fix (#227) merged, the merged library was evaluated against the same two
+baselines on a new frozen 12-task long set (`s2long3`, 24–32 turns, 11–20
+switches, 3 repeats per task = 108 sessions per run, up to 3 compiler-repair
+rounds, planned fixed owners, canonical replay, local `Qwen3.5-4B` BF16 8K on
+vLLM). The pre-registration, freeze hash and full results are recorded in
+[`prereg.md`](https://github.com/thomeal/agentscope-go/blob/51e0ebc35c9b5f84a08431e7b0d8e93dc883a3d3/experiments/stage0/prereg.md).
+
+- **Amendment 27 (Nebius `DeepSeek-V4.1-Flash-1017` Chat Completions, before
+  the forced-summary and own-note fixes, 108/108 sessions, 0 errors):**
+  - After repairs, Main Thread beat the summary-handoff baseline (`A4`) by
+    **+20.65pp** (88.68% vs 68.03%, 95% CI `[+12.89pp, +28.88pp]`; before
+    repairs +43.44pp, 86.27% vs 42.83%) and the 8K shared-history baseline
+    (`A3-8K-own`) by **+33.15pp** (88.68% vs 55.53%, 95% CI
+    `[+23.21pp, +44.75pp]`; before repairs +51.42pp), winning 12/12 tasks
+    with 2/36 build failures vs 6/36 and 7/36.
+  - **Cost gate failed (`1.668x`, $0.3970 vs $0.2380, 95% CI
+    `[1.2937, 2.0608]`).** Ledger analysis and one `--dump` diagnostic session
+    (`diag-b04-nbis`) traced the excess cost to three generic defects:
+    `Coordinator` ran 331 unused cloud `fork_own` calls because default
+    `OwnInit`/`OwnEvery` ignored `CompactAt` and fired `peer`+`own`
+    concurrently; `UnifiedAgent.forcedFinalSummary` sent `Tools: nil` and
+    overwrote `WithForkCapture`'s snapshot; and Nebius's Chat Completions
+    template stripped `tools` on `tool_choice: "none"` (resolved by enabling
+    `KeepForkToolChoice`).
+- **Amendment 28 (OpenAI Platform `gpt-6-luna` Responses API, after the
+  forced-final-summary, own-note scaling/serialization, and harness fixes
+  from the companion `agent`/`model` and `thread` PRs — commit `df7d246` on
+  `eval/graduation-main`, 108/108 sessions, 0 errors, 9,202/9,202 cloud calls
+  HTTP 200, $5.7840 ledger spend):**
+  - **All 3 graduation sub-conditions passed** (12/12 tasks won against both
+    baselines; **0/36** build failures vs 2/36 for `A4` and 13/36 for
+    `A3-8K-own`; mean session wall time 632.5s vs 852.8s for `A4` and 728.8s
+    for `A3-8K-own`):
+
+| Comparison (12 paired tasks, 3 repeats each) | After repairs (95% CI) | Before repairs (95% CI) |
+|---|---|---|
+| Main Thread − summary handoff (`A4`) score | **+12.73pp** (86.07% vs 73.34%, `[+5.46pp, +24.16pp]`) | **+27.38pp** (82.16% vs 54.78%, `[+9.47pp, +46.73pp]`) |
+| Main Thread − 8K shared history (`A3-8K-own`) score | **+44.71pp** (86.07% vs 41.36%, `[+34.81pp, +54.22pp]`) | **+58.22pp** (82.16% vs 23.94%, `[+44.59pp, +71.97pp]`) |
+| Main Thread / summary handoff (`A4`) cloud cost | **0.929x** ($0.0498 vs $0.0536, `[0.8529, 1.0178]`) | **0.944x** ($0.0497 vs $0.0527, `[0.8646, 1.0311]`) |
+| Main Thread / 8K shared history (`A3-8K-own`) cloud cost | **0.870x** ($0.0498 vs $0.0573, `[0.7526, 1.0105]`) | **1.031x** ($0.0497 vs $0.0482, `[0.8520, 1.2469]`) |
+
+  - Cloud `fork_own` calls dropped from 331 to **0**; 261 `fork_peer` calls
+    (0 failures) achieved **97.1%** prompt cache hit rate at $0.00814/session
+    (below `A4` brief's $0.01000/session across 305 calls).
+- **Scope and stopping-rule disclosure.** Under Amendment 26's stopping rule,
+  because `s2long3` was already read in Amendment 27 (and one diagnostic dump
+  on `s2-long3-b04-print-imposition` was inspected to diagnose the three
+  generic defects, with zero task-specific or prompt-tuning changes),
+  Amendment 28 is classified as a post-fix verification and replication
+  reading rather than an unseen-set confirmatory pass (which would require a
+  fresh frozen task set). Both runs used fixed-owner planned switches
+  (`--fixed-owners`, without active `transfer`/`assign` tools), one local 8K
+  model (`Qwen3.5-4B`), one workstation and no privacy classes.
+
 ## 18. Changes outside the new packages
 
 The packages landed in #134 (`thread`), #140 (`thread/route`) and #166
@@ -829,7 +886,7 @@ None of them changed `go.mod`.
 | Routing quality is unknown for session state | Wrong switches | Classifier failures fall through to the default; `MaxLag` | Correctness and cloud cost under routing |
 | Cross-participant injection | Untrusted content in a summary steers the device's tools | Host permission rules; `ForkGuard`. No taint tracking ([design note](main-thread-privacy.md)) | Not measured |
 | Background confirmations wait forever | A background task blocks | Shown with `Foreground: false`; a timeout is not built | Waiting confirmations |
-| Complexity exceeds the gain | Maintenance burden | Opt-in, EXPERIMENTAL, landed per package | Review |
+| Complexity exceeds the gain | Maintenance burden | Opt-in, Stable ([STABILITY.md](../../STABILITY.md)), landed per package | Review |
 
 **Open questions:**
 

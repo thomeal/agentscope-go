@@ -11,6 +11,15 @@ releases can be verified with `git log <prev-tag>..<tag> --oneline`.
 
 ## [Unreleased]
 
+### Changed — Main Thread promoted to Stable
+
+- Promoted `pkg/agentscope/thread`, `pkg/agentscope/thread/participant`,
+  `pkg/agentscope/thread/route` and the opt-in `agent` thread seams from
+  Experimental to Stable in `STABILITY.md`, added the three `thread` packages
+  to `.github/scripts/api-compat.sh`, and recorded the merged-library live
+  evaluation results and scope boundaries in `docs/design/main-thread.md` and
+  `docs/main-thread.md`.
+
 ### Added — Completed-reply checkpoint history
 
 - Opt in to bounded in-memory checkpoint revisions and fork one into a fresh
