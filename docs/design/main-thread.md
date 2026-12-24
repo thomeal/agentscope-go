@@ -5,7 +5,7 @@ see [STABILITY.md](../../STABILITY.md)). The [Main Thread guide](../main-thread.
 explains how to use them; this note explains why they are shaped the way they
 are, what they replace, how they behave across failures, and what is left open.
 The repository tests are offline, with scripted models; the evidence section
-records both the earlier prototype runs and the merged-library evaluations.
+records both the earlier prototype runs and the library evaluations.
 
 Code references to the repository before these packages are to commit
 [`ce51d23`](https://github.com/agentscope-ai/agentscope-go/tree/ce51d23).
@@ -265,7 +265,7 @@ main context is never touched by a fork. The edge never forks.*
 
 A fork is the cloud's last request plus one appended instruction, with the
 same system prompt, tools and options and an output cap. A provider with
-prefix caching can therefore reuse the cached prefix. Merged-library runs on
+prefix caching can therefore reuse the cached prefix. The Amendment 28 run on
 the OpenAI Responses API measured 97.1% cached input on peer forks (section
 17). The fork sends tool choice `none` by default. Some providers (Anthropic,
 and Chat Completions gateways whose chat template strips `tools` on
@@ -777,62 +777,74 @@ On 12 long tasks (27 to 32 turns), as scored:
   planted private codes to the cloud. The merged packages have no privacy classes, so
   that result does not apply to it ([design note](main-thread-privacy.md)).
 
-### Merged-library evaluation (`s2long3`, Amendments 26–28)
+### Library evaluation (Amendments 23–28)
 
-After the packages landed and the edge-handover reset rule (#226) and prompt
-fix (#227) merged, the merged library was evaluated against the same two
-baselines on a new frozen 12-task long set (`s2long3`, 24–32 turns, 11–20
-switches, 3 repeats per task = 108 sessions per run, up to 3 compiler-repair
-rounds, planned fixed owners, canonical replay, local `Qwen3.5-4B` BF16 8K on
-vLLM). The pre-registration, freeze hash and full results are recorded in
+The library itself then ran against two baselines: `A4`, separate contexts with
+a summary handoff at each switch, and `A3-8K-own`, one shared history that the
+current owner's model compresses at the 8K window. Each run has 108 sessions:
+12 long tasks, three repeats, three schemes. The task script plans the
+switches, sessions that do not compile get up to three rounds of compiler
+errors, and the edge is `Qwen3.5-4B` with an 8K window on vLLM. Scores are in
+points after those repairs, with 95% bootstrap CIs over tasks. Costs are cloud
+costs computed from the reported usage.
+
+| Run | Tasks | Cloud model | Transfer and assign tools | Score − `A4` | Score − `A3-8K-own` | Cost / `A4` | Cost / `A3-8K-own` | Its conditions |
+|---|---|---|---|---|---|---|---|---|
+| Amendment 23 | `s2long2` | `gpt-6-luna` | On | +1.1 [−8.4, +11.5] | +17.0 [+0.8, +32.0] | 0.96 [0.90, 1.02] | 1.31 [1.18, 1.44] | **Failed**: score against `A4`, cost against `A3-8K-own` |
+| Amendment 24 | `s2long2` | `gpt-6-luna` | On | +2.3 [−10.3, +14.5] | +24.7 [+11.6, +37.5] | 0.91 [0.83, 0.99] | 1.25 [1.12, 1.38] | **Failed**: score against `A4` |
+| Amendment 25 | `s2long2` | `gpt-6-luna` | Off | +25.6 [+11.1, +41.5] | +26.7 [+15.3, +39.2] | 0.92 [0.88, 0.96] | 1.22 [1.10, 1.34] | Passed |
+| Amendment 27 | `s2long3` | `DeepSeek-V4.1-Flash-1017` | Off | +20.7 [+12.9, +28.9] | +33.2 [+23.2, +44.8] | 1.67 [1.29, 2.06] | 1.54 [1.06, 2.27] | **Failed**: cost against `A4` |
+| Amendment 28 | `s2long3` | `gpt-6-luna` | Off | +12.7 [+5.5, +24.2] | +44.7 [+34.8, +54.2] | 0.93 [0.85, 1.02] | 0.87 [0.75, 1.01] | Passed |
+
+The conditions were written down before each run: a lead over `A4` with its CI
+above 0 and a mean of at least 5 points, a score not clearly below
+`A3-8K-own`'s, and a cost not clearly above `A4`'s. Amendment 23 also asked for
+a cost not clearly above `A3-8K-own`'s. That failed there and was dropped as a
+condition afterwards; it would also have failed in Amendments 24, 25 and 27.
+Amendment 26 set the conditions and the tasks for Amendment 27, and its own run
+never started. The plan, the task hashes and the full results are in
 [`prereg.md`](https://github.com/thomeal/agentscope-go/blob/51e0ebc35c9b5f84a08431e7b0d8e93dc883a3d3/experiments/stage0/prereg.md).
 
-- **Amendment 27 (Nebius `DeepSeek-V4.1-Flash-1017` Chat Completions, before
-  the forced-summary and own-note fixes, 108/108 sessions, 0 errors):**
-  - After repairs, Main Thread beat the summary-handoff baseline (`A4`) by
-    **+20.65pp** (88.68% vs 68.03%, 95% CI `[+12.89pp, +28.88pp]`; before
-    repairs +43.44pp, 86.27% vs 42.83%) and the 8K shared-history baseline
-    (`A3-8K-own`) by **+33.15pp** (88.68% vs 55.53%, 95% CI
-    `[+23.21pp, +44.75pp]`; before repairs +51.42pp), winning 12/12 tasks
-    with 2/36 build failures vs 6/36 and 7/36.
-  - **Cost gate failed (`1.668x`, $0.3970 vs $0.2380, 95% CI
-    `[1.2937, 2.0608]`).** Ledger analysis and one `--dump` diagnostic session
-    (`diag-b04-nbis`) traced the excess cost to three generic defects:
-    `Coordinator` ran 331 unused cloud `fork_own` calls because default
-    `OwnInit`/`OwnEvery` ignored `CompactAt` and fired `peer`+`own`
-    concurrently; `UnifiedAgent.forcedFinalSummary` sent `Tools: nil` and
-    overwrote `WithForkCapture`'s snapshot; and Nebius's Chat Completions
-    template stripped `tools` on `tool_choice: "none"` (resolved by enabling
-    `KeepForkToolChoice`).
-- **Amendment 28 (OpenAI Platform `gpt-6-luna` Responses API, after the
-  forced-final-summary, own-note scaling/serialization, and harness fixes
-  from the companion `agent`/`model` and `thread` PRs — commit `df7d246` on
-  `eval/graduation-main`, 108/108 sessions, 0 errors, 9,202/9,202 cloud calls
-  HTTP 200, $5.7840 ledger spend):**
-  - **All 3 graduation sub-conditions passed** (12/12 tasks won against both
-    baselines; **0/36** build failures vs 2/36 for `A4` and 13/36 for
-    `A3-8K-own`; mean session wall time 632.5s vs 852.8s for `A4` and 728.8s
-    for `A3-8K-own`):
-
-| Comparison (12 paired tasks, 3 repeats each) | After repairs (95% CI) | Before repairs (95% CI) |
-|---|---|---|
-| Main Thread − summary handoff (`A4`) score | **+12.73pp** (86.07% vs 73.34%, `[+5.46pp, +24.16pp]`) | **+27.38pp** (82.16% vs 54.78%, `[+9.47pp, +46.73pp]`) |
-| Main Thread − 8K shared history (`A3-8K-own`) score | **+44.71pp** (86.07% vs 41.36%, `[+34.81pp, +54.22pp]`) | **+58.22pp** (82.16% vs 23.94%, `[+44.59pp, +71.97pp]`) |
-| Main Thread / summary handoff (`A4`) cloud cost | **0.929x** ($0.0498 vs $0.0536, `[0.8529, 1.0178]`) | **0.944x** ($0.0497 vs $0.0527, `[0.8646, 1.0311]`) |
-| Main Thread / 8K shared history (`A3-8K-own`) cloud cost | **0.870x** ($0.0498 vs $0.0573, `[0.7526, 1.0105]`) | **1.031x** ($0.0497 vs $0.0482, `[0.8520, 1.2469]`) |
-
-  - Cloud `fork_own` calls dropped from 331 to **0**; 261 `fork_peer` calls
-    (0 failures) achieved **97.1%** prompt cache hit rate at $0.00814/session
-    (below `A4` brief's $0.01000/session across 305 calls).
-- **Scope and stopping-rule disclosure.** Under Amendment 26's stopping rule,
-  because `s2long3` was already read in Amendment 27 (and one diagnostic dump
-  on `s2-long3-b04-print-imposition` was inspected to diagnose the three
-  generic defects, with zero task-specific or prompt-tuning changes),
-  Amendment 28 is classified as a post-fix verification and replication
-  reading rather than an unseen-set confirmatory pass (which would require a
-  fresh frozen task set). Both runs used fixed-owner planned switches
-  (`--fixed-owners`, without active `transfer`/`assign` tools), one local 8K
-  model (`Qwen3.5-4B`), one workstation and no privacy classes.
+- **What changed between the runs.** Amendment 23 ran `main` at `382be06`.
+  Amendment 24 added the reset at every edge handover, before it merged as
+  #226. Amendment 25 took the transfer, assign and report tools away, so every
+  scheme had the same owner for each turn; eight of its sessions were run again
+  after a cloud outage. Amendment 27 ran `main` at `c9c1679` on new tasks.
+  Amendment 28 added the fixes to the forced final summary and the own-notes
+  schedule. No run used a later `main`. Amendments 23 to 25 reached
+  `gpt-6-luna` through a subscription backend with a 272K window, Amendment 28
+  through the Platform API with 1.05M.
+- **Both passing runs used tasks that an earlier run had read.** After a failed
+  run, Amendment 26 had planned to use new tasks. Amendment 28 ran the same set
+  again instead; `prereg.md` labels it a verification on an already-read set.
+  The fixes were diagnosed partly on one of those tasks. They are general library
+  changes, and no prompt or task was changed for them.
+- **With the transfer and assign tools on, no lead over a summary handoff was
+  shown.** In Amendment 24 the participants transferred the foreground 66 times
+  in 36 sessions, 64 of them to the edge. The 7 sessions with four or more
+  transfers to the edge scored 23.6 on average, the 22 with none 72.8. A
+  session that goes badly may itself lead to transfers, so this does not show
+  the cause. The passing runs measure hosts that plan the switches and leave
+  these tools out (`PrepareOptions.Tools`).
+- **Before the repairs,** the difference from `A4` was −21.0, +2.0, +13.6,
+  +43.4 and +27.4 points, in the order of the table.
+- **The cost on DeepSeek.** It was not run again after the fixes. These are
+  estimates from that run's ledger, which does not say which fork of a pair
+  wrote the notes, so each is a range:
+  - Without the own-notes forks, the ratio of 1.67 becomes about 1.26
+    [0.97, 1.57] to 1.40 [1.08, 1.74]. At the default settings the cost
+    condition could therefore still fail. The forks wrote notes that no session
+    installed. The cloud's largest main request had 242K input tokens, below
+    the 419K at which the new default writes the first notes.
+  - If the host also sets `KeepForkToolChoice`, it becomes about 1.15
+    [0.89, 1.44] to 1.21 [0.94, 1.51]. That endpoint's chat template drops the
+    tools when the tool choice is `none`, so the forks read 78% of their input
+    from the cache, against 96.5% for the main requests.
+- **The forks on the OpenAI Responses API.** In Amendment 28 the cloud wrote no
+  own notes, and its 261 peer forks read 97.1% of their input from the cache.
+- **Limits.** One local model, one window, one workstation, one kind of task
+  and 12 tasks a set. `s2long2` was run three times and `s2long3` twice.
+  Classifier routing, latency on a device and privacy were not measured.
 
 ## 18. Changes outside the new packages
 

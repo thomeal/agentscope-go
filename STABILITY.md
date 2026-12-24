@@ -192,8 +192,12 @@ ports and deferred work, including realtime/TUI, SOP and model-context wiring.
   `thread/participant` adapts a `UnifiedAgent` or a team master and provides
   the thread tools. `thread/route` picks each query's owner: three modes, host
   rules and an optional classifier whose failure or timeout falls back to the
-  mode's default. Repository tests run offline with scripted participants;
-  live merged-library benchmark results (and their scope boundaries) are
+  mode's default. Some exported fields and signatures use types from packages
+  that are not Stable: `event` and `types` in `thread`, `event`, `loop.Hook`
+  and `pipeline.TeamMember` in `thread/participant`, and `classifier` in
+  `thread/route`. Those types keep their own tier, and the API gate does not
+  report their changes for the `thread` packages. Repository tests run offline with scripted participants;
+  the live evaluations, including those that failed their conditions, are
   recorded in [Main Thread design](docs/design/main-thread.md#17-evidence).
   See [Main Thread](docs/main-thread.md).
 

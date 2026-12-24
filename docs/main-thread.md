@@ -24,14 +24,17 @@ modes, host rules and an optional classifier
 
 `thread`, `thread/participant` and `thread/route` are **Stable** (see
 [STABILITY.md](../STABILITY.md)). The repository tests are offline, with
-scripted participants and scripted models; live merged-library evaluations on
-long multi-turn coding sessions (and their scope boundaries: fixed-owner
-planned switches, one local 8K model, no privacy classes) are recorded in
-[Main Thread design](design/main-thread.md#17-evidence).
+scripted participants and scripted models. Five completed live evaluations on
+long multi-turn coding sessions are recorded in
+[Main Thread design](design/main-thread.md#17-evidence). Main Thread scored
+higher than a summary handoff at each switch when the host planned the switches
+and left the transfer and assign tools out. With those tools on, no lead was
+shown. On DeepSeek it cost 1.67 times as much as the handoff [1.29, 2.06],
+before two later fixes, and was not run again.
 
 [Main Thread design](design/main-thread.md) explains why the runtime is
 shaped this way, what it replaces, how it behaves across failures, what the
-prototype and merged-library evaluations measured and what is left open.
+prototype and library evaluations measured and what is left open.
 
 ## Run the offline example
 
@@ -332,8 +335,8 @@ Before each activation the Coordinator decides what the participant imports.
 The cloud participants in `thread/participant` implement `thread.Forker`. A
 fork is the cloud's last request plus one appended instruction, with the
 same system prompt, tools and options and an output cap, so a provider with
-prefix caching can reuse the cached prefix (live merged-library runs on the
-OpenAI Responses API measured 97.1% cached input on peer forks; see
+prefix caching can reuse the cached prefix (a live run on the OpenAI
+Responses API measured 97.1% cached input on peer forks; see
 [Evidence](design/main-thread.md#17-evidence)). The fork sends tool choice
 none by default; some providers (Anthropic, and Chat Completions endpoints
 whose template strips tools when `tool_choice` is `"none"`) invalidate cached
@@ -580,9 +583,10 @@ instead of leaving it for recovery.
 ## Limits
 
 * Repository tests are offline, with scripted participants and scripted
-  models. Live merged-library evaluations cover fixed-owner planned switches
-  with one local 8K model (`Qwen3.5-4B`) and two cloud backends; see
-  [Evidence](design/main-thread.md#17-evidence) for exact numbers and limits.
+  models. The live evaluations cover planned switches with one local 8K model
+  (`Qwen3.5-4B`) and two cloud models. Two of the five ran with the transfer
+  and assign tools on and showed no lead over a summary handoff, and one failed
+  on cost; see [Evidence](design/main-thread.md#17-evidence).
 * One Coordinator process per log; `FileStore` takes no file lock and keeps the
   whole log in memory.
 * Some state grows with the session: settled tasks stay in the Coordinator's
