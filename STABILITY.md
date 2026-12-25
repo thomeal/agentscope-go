@@ -24,14 +24,14 @@ this toolchain upgrade.
 ## Stability tiers
 
 - **Stable** (source-compatible within a major version): `message`, `model`,
-  `agent` (UnifiedAgent), `tool`, `permission`, `formatter`, `errors`.
+  `agent` (UnifiedAgent), `tool`, `permission`, `formatter`, `errors`,
+  `thread`, `thread/participant`, `thread/route`.
 - **Experimental** (may change): `runtime`, `loop`, `app`, `service`, `openaiserver`, `realtime`,
   `tune`, `classifier`, `classifier/jev`, `classifier/bailian`, `classifier/openai`, `managedtask`,
   `replay/evalkit`, `event/streamcheck`, `agenttest/faults`,
   `providercontract` (test-only), `console`, `channel`, `channel/dingtalk`,
   `hub` (built-in sources), `skill` (`Store` partitions), `middleware/memory`
-  (`FileStore` + `AgenticMemoryMiddleware`), `taskenvelope`, `tierrouter`, `embodied`,
-  `thread`, `thread/participant`, `thread/route`.
+  (`FileStore` + `AgenticMemoryMiddleware`), `taskenvelope`, `tierrouter`, `embodied`.
   These are the newer v3 infrastructure layers, harness tooling, the
   console/channel frontends, and the Phase 3 hub/skill/memory additions.
 - **Internal** (`internal/...`): no compatibility guarantee; do not import.
@@ -184,16 +184,22 @@ ports and deferred work, including realtime/TUI, SOP and model-context wiring.
   provide real-time, exactly-once or physical-safety guarantees. See
   [embodied contracts](docs/embodied-contracts.md).
 
-- Experimental `thread` lets a cloud participant and an edge participant
-  share one session through an append-only log with one foreground owner,
-  guarded owner/epoch writes, transfer, background tasks and scheduled
-  summaries; its log has no privacy classes. Tested offline with scripted
-  participants. One Coordinator process per log; no live quality, cost or
-  latency claim. `thread/participant` adapts a `UnifiedAgent` or a team
-  master and provides the thread tools. `thread/route` picks each query's
-  owner: three modes, host rules and an optional classifier whose failure
-  or timeout falls back to the mode's default. See
-  [Main Thread](docs/main-thread.md).
+- **Stable `thread`, `thread/participant` and `thread/route`:** `thread` lets
+  a cloud participant and an edge participant share one session through an
+  append-only log with one foreground owner, guarded owner/epoch writes,
+  transfer, background tasks and scheduled summaries; its log has no privacy
+  classes. One Coordinator process per log (`FileStore` takes no file lock).
+  `thread/participant` adapts a `UnifiedAgent` or a team master and provides
+  the thread tools. `thread/route` picks each query's owner: three modes, host
+  rules and an optional classifier whose failure or timeout falls back to the
+  mode's default. Some exported fields and signatures use types from packages
+  that are not Stable: `event` and `types` in `thread`, `event`, `loop.Hook`
+  and `pipeline.TeamMember` in `thread/participant`, and `classifier` in
+  `thread/route`. Those types keep their own tier, and the API gate does not
+  report their changes for the `thread` packages. Repository tests run offline with scripted participants;
+  the live evaluations, including those that failed their conditions, are
+  recorded in [Main Thread design](docs/design/main-thread.md#17-evidence).
+  See [Main Thread](docs/main-thread.md).
 
 - The thread seams (`WithForkCapture`, `ForkSnapshot`, `ForkRequest`,
   `ForkResult`, `ForkSummary`, `ApplySummary`, `SummaryApplyOptions`,
@@ -205,8 +211,9 @@ ports and deferred work, including realtime/TUI, SOP and model-context wiring.
   `ThreadSeqOf`, `ThreadSeqMetadataKey`, `ThreadEventInputInjected`,
   `ErrReplyInProgress`, `ErrNoForkSnapshot`, `ErrStaleSnapshot`,
   `MarkHandedOff`, `WithExclusiveTools`, `SubmitExternalResultContext` and
-  `SubmitUserConfirmContext`) are Experimental additions to the Stable-tier
-  `agent` package, and `types.ReplyHandedOff` to `types`. They let a host
+  `SubmitUserConfirmContext`) are Stable opt-in additions to the `agent`
+  package. `types.ReplyHandedOff` is Stable with them, although the rest of
+  `types` is not graded and the API gate does not check it. The seams let a host
   run several agents over one shared log (proposed in
   [issue #117](https://github.com/agentscope-ai/agentscope-go/issues/117))
   and are inert unless used: an agent that never uses them sends the same
@@ -216,7 +223,7 @@ ports and deferred work, including realtime/TUI, SOP and model-context wiring.
   its core finish first. A `ReplyHandedOff` end cannot be swallowed by
   `OnReply` middleware; `TeamRun` treats it as a normal end and the goal
   pipeline as not completed. The loop bridge honors `WithExclusiveTools` per
-  batch but has no handed-off end. Tested offline with scripted models.
+  batch but has no handed-off end.
 
 - `agent.WithPlanAfterLatestInput` is an Experimental addition to the
   `agent` package and changes only where the plan message sits in the model

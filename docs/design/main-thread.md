@@ -1,12 +1,11 @@
 # Main Thread design
 
-Status: design of the experimental `thread` packages as merged (#134, #140,
-#166). The [Main Thread guide](../main-thread.md) explains how to use them;
-this note explains why they are shaped the way they are, what they replace,
-how they behave across failures, and what is left open. Every exported
-identifier in these packages is EXPERIMENTAL. The repository tests are
-offline, with scripted models; the evidence section says what was measured
-and on what.
+Status: design of the Stable `thread` packages as merged (#134, #140, #166;
+see [STABILITY.md](../../STABILITY.md)). The [Main Thread guide](../main-thread.md)
+explains how to use them; this note explains why they are shaped the way they
+are, what they replace, how they behave across failures, and what is left open.
+The repository tests are offline, with scripted models; the evidence section
+records both the earlier prototype runs and the library evaluations.
 
 Code references to the repository before these packages are to commit
 [`ce51d23`](https://github.com/agentscope-ai/agentscope-go/tree/ce51d23).
@@ -102,7 +101,7 @@ handoff. Each composition runs into one of the following.
 | A handover that does not return to the caller, and background work on the other side while the owner talks to the user | Replacing `managedtask` for fixed text tasks |
 | The cloud side may be a master with sub-agents, without changing the device's view | Real-time hardware control or physical safety guarantees |
 | The device can take over when the cloud is down | A privacy boundary. Every participant reads every entry ([design note](main-thread-privacy.md)) |
-| The thread packages are opt-in and EXPERIMENTAL; five default-behavior changes outside them are listed in section 18 | Verifying more than two top-level participants. The structure allows it; a few Coordinator and router tests use a third participant, but no test runs a full session with more than two |
+| The thread packages are opt-in and Stable ([STABILITY.md](../../STABILITY.md)); six default-behavior changes outside them are listed in section 18 | Verifying more than two top-level participants. The structure allows it; a few Coordinator and router tests use a third participant, but no test runs a full session with more than two |
 
 ## 3. Architecture
 
@@ -266,12 +265,13 @@ main context is never touched by a fork. The edge never forks.*
 
 A fork is the cloud's last request plus one appended instruction, with the
 same system prompt, tools and options and an output cap. A provider with
-prefix caching can therefore reuse the cached prefix. Small live tests in
-stage 0 saw such forks hit the cache on the OpenAI Responses API; this
-runtime has not measured it. The fork sends tool choice `none` by default. Some providers
-(Anthropic) invalidate cached blocks when the tool choice changes, so
-`KeepForkToolChoice` keeps the main request's tool choice and asks the model
-to rewrite if it calls a tool. `ForkGuard` runs the host's guardrail rules on
+prefix caching can therefore reuse the cached prefix. The Amendment 28 run on
+the OpenAI Responses API measured 97.1% cached input on peer forks (section
+17). The fork sends tool choice `none` by default. Some providers (Anthropic,
+and Chat Completions gateways whose chat template strips `tools` on
+`tool_choice: "none"`) invalidate cached blocks when the tool choice changes,
+so `KeepForkToolChoice` keeps the main request's tool choice and asks the
+model to rewrite if it calls a tool. `ForkGuard` runs the host's guardrail rules on
 every summary a fork writes, since a fork does not pass through the reply
 loop. A peer summary over 1.5 times its budget is sent back for one rewrite
 (`SummaryPolicy.MaxRewrites`); one still over it is cut in the middle and
@@ -784,6 +784,126 @@ On 12 long tasks (27 to 32 turns), as scored:
   planted private codes to the cloud. The merged packages have no privacy classes, so
   that result does not apply to it ([design note](main-thread-privacy.md)).
 
+### Library evaluation (Amendments 23–28)
+
+The library itself then ran against two baselines: `A4`, separate contexts with
+a summary handoff at each switch, and `A3-8K-own`, one shared history that the
+current owner's model compresses at the 8K window. Each run has 108 sessions:
+12 long tasks, three repeats, three schemes. The task script plans the
+switches, sessions that do not compile get up to three rounds of compiler
+errors, and the edge is `Qwen3.5-4B` with an 8K window on vLLM. Scores are in
+points after those rounds, and a session that still does not compile scores 0.
+Brackets are 95% bootstrap CIs over tasks. Costs are cloud costs computed from
+the reported usage.
+
+The conditions were written down before each run: a lead over `A4` with its CI
+above 0 and a mean of at least 5 points, a score not clearly below
+`A3-8K-own`'s, and a cost not clearly above `A4`'s. The plan, the task hashes
+and the full results are in
+[`prereg.md`](https://github.com/thomeal/agentscope-go/blob/51e0ebc35c9b5f84a08431e7b0d8e93dc883a3d3/experiments/stage0/prereg.md).
+
+#### With the host switching sides
+
+These runs left out the transfer, assign and report tools
+(`PrepareOptions.Tools`), which are on by default. Only the task script then
+switches sides, so every scheme has the same owner for every turn.
+
+| Run | Library code | Tasks | Cloud model | Score − `A4` | Score − `A3-8K-own` | Cost / `A4` | Cost / `A3-8K-own` | Its conditions |
+|---|---|---|---|---|---|---|---|---|
+| Amendment 25 | `382be06` plus the first version of #226 | `s2long2` | `gpt-6-luna` | +25.6 [+11.1, +41.5] | +26.7 [+15.3, +39.2] | 0.92 [0.88, 0.96] | 1.22 [1.10, 1.34] | Passed |
+| Amendment 27 | `main` at `c9c1679` | `s2long3` | `DeepSeek-V4.1-Flash-1017` | +20.7 [+12.9, +28.9] | +33.2 [+23.2, +44.8] | 1.67 [1.29, 2.06] | 1.54 [1.06, 2.27] | **Failed**: cost against `A4` |
+| Amendment 28 | `c9c1679` plus the first version of #313 and #314 | `s2long3` | `gpt-6-luna` | +12.7 [+5.5, +24.2] | +44.7 [+34.8, +54.2] | 0.93 [0.85, 1.02] | 0.87 [0.75, 1.01] | Passed |
+
+- **Before the compiler rounds** the difference from `A4` was +13.6, +43.4 and
+  +27.4 points.
+- **Both passing runs used tasks that an earlier run had read.** After a failed
+  run, Amendment 26 had planned to use new tasks. Amendment 28 ran the same set
+  again instead; `prereg.md` labels it a verification on an already-read set.
+  Its fixes were diagnosed partly on one of those tasks. They are general
+  library changes, and no prompt or task was changed for them. By the plan's
+  rules neither passing run is a graduation reading.
+- **Noise in Amendment 25.** The mean of `A4` was 11.4 points lower than in
+  Amendment 24, on unchanged code, so part of that lead may be noise. Eight of
+  its sessions were run again after a cloud outage.
+- **The cost on DeepSeek.** It was not run again after the fixes. These are
+  estimates from that run's ledger, which does not say which fork of a pair
+  wrote the notes, so each is a range:
+  - Without the own-notes forks, the ratio of 1.67 becomes about 1.26
+    [0.97, 1.57] to 1.40 [1.08, 1.74]. At the default settings the cost
+    condition could therefore still fail. The forks wrote notes that no session
+    installed. The cloud's largest main request had 242K input tokens, below
+    the 419K at which the new default (#313) writes the first notes.
+  - If the host also sets `KeepForkToolChoice`, it becomes about 1.15
+    [0.89, 1.44] to 1.21 [0.94, 1.51]. That endpoint's chat template drops the
+    tools when the tool choice is `none`, so the forks read 78% of their input
+    from the cache, against 96.5% for the main requests. For the same reason
+    #314 does not restore the cache for the forced final summary there.
+
+  The cloud also made more main calls than with `A4`.
+- **The forks on the OpenAI Responses API.** In Amendment 28 the cloud wrote no
+  own notes, and its 261 peer forks read 97.1% of their input from the cache.
+
+#### With the transfer, assign and report tools on
+
+These are the only full runs against `A4` with the default tools, and both
+predate #313 and #314. No lead over a summary handoff was shown.
+
+On score, this setup probably worked against Main Thread. Only Main Thread had
+these tools, which are its defaults. The two baselines kept every planned turn
+on its side, while Main Thread handed the conversation to the 4B edge 27 times
+in Amendment 23 and 64 times in Amendment 24, and to the cloud 6 and 2 times.
+Its edge made 62.8% and 67.1% of the main model calls, against 56.9% and 57.2%
+for `A4` and 52.4% and 52.7% for `A3-8K-own`. That should lower Main Thread's
+score, and its cloud cost too; by how much is not known. In the sessions with
+no transfer to the edge, the difference from `A4` on the same tasks was 0.0
+[−15.8, +15.5] in Amendment 23 (21 sessions) and +12.9 [+0.8, +21.7] in
+Amendment 24 (22 sessions). Amendment 23 also still had the old handover, and
+its CI is wide, so this split does not show why that run had no lead. It was
+made afterwards, and sessions that go badly may be the ones that transfer, so
+it is only an indication. So these runs do not compare the context designs
+alone.
+
+Even so, after the compiler rounds Main Thread scored level with `A4` and above
+`A3-8K-own`. This does not prove that it equals `A4`: the CIs still allow a loss
+of 8 to 10 points. A lead over `A3-8K-own` was not a condition, and before the
+compiler rounds it was not confirmed in either run.
+
+| Run | Library code | Tasks | Cloud model | Score − `A4` | Score − `A3-8K-own` | Cost / `A4` | Cost / `A3-8K-own` | Its conditions |
+|---|---|---|---|---|---|---|---|---|
+| Amendment 23 | `main` at `382be06` | `s2long2` | `gpt-6-luna` | +1.1 [−8.4, +11.5] | +17.0 [+0.8, +32.0] | 0.96 [0.90, 1.02] | 1.31 [1.18, 1.44] | **Failed**: score against `A4`, cost against `A3-8K-own` |
+| Amendment 24 | `382be06` plus the first version of #226 | `s2long2` | `gpt-6-luna` | +2.3 [−10.3, +14.5] | +24.7 [+11.6, +37.5] | 0.91 [0.83, 0.99] | 1.25 [1.12, 1.38] | **Failed**: score against `A4` |
+
+- **Amendment 23** was the rerun agreed on #117 as the gate for graduation.
+  Before the compiler rounds the difference from `A4` was −21.0 [−35.3, −9.7].
+  In at least 154 of 346 handovers the edge kept its old context, because no
+  new peer summary had come. #226 now resets the edge to its newest peer
+  summary at every handover, if it has one. That alone did not bring a lead, as
+  Amendment 24 shows.
+- **Amendment 24** ran the same library code as Amendment 25. Before the
+  compiler rounds the difference was +2.0 points [−14.9, +19.1]. Its 64
+  transfers to the edge fell in 14 of the 36 sessions. The 7 sessions with four
+  or more of them scored 23.6 on average, the 22 with none 72.8. A session that
+  goes badly may itself lead to transfers, so this does not show the cause. The
+  tools were taken out after this run, so the prompts of Amendment 25 also differ
+  from this run's.
+- **A dropped condition.** Amendment 23 also asked for a cost not clearly above
+  `A3-8K-own`'s. It failed there and was dropped afterwards, because that
+  scheme's cloud never holds more than 8K and so is built to spend less.
+  Amendments 24, 25 and 27 would have failed it too.
+
+#### Limits
+
+One local model, one window, one workstation, one kind of task and 12 tasks a
+set. `s2long2` was run three times and `s2long3` twice. Amendments 23 to 25
+reached `gpt-6-luna` through a subscription backend with a 272K window,
+Amendment 28 through the Platform API with 1.05M. No run used a later `main`
+than `c9c1679`. From the code of Amendment 28 to `02178c7`, the only code
+change in the three `thread` packages is which master a team fork runs on;
+`agent` and `model` have had other changes that no run covers.
+`TeamParticipant`, classifier routing, latency on a device and privacy were not
+measured. Amendment 26 set the conditions and the tasks for Amendment 27, and
+its own run never started.
+
 ## 18. Changes outside the new packages
 
 The packages landed in #134 (`thread`), #140 (`thread/route`) and #166
@@ -811,6 +931,9 @@ None of them changed `go.mod`.
 - (#130) `agent.StateSchemaVersion` is 3; checkpoints are stamped 3 only when
   thread state is set. `ReadCache` records a content hash
   (`ReadCacheEntry.Hash`) on `Read`.
+- (#314, after the packages landed) The forced final summary sends the tool
+  schemas with tool choice `none`, and the Gemini adapter sends the tool choice
+  it used to drop.
 
 **Opt-in seams** (#130; #133 makes `ApplySummary` refuse an empty snapshot):
 
@@ -836,7 +959,7 @@ None of them changed `go.mod`.
 | Routing quality is unknown for session state | Wrong switches | Classifier failures fall through to the default; `MaxLag` | Correctness and cloud cost under routing |
 | Cross-participant injection | Untrusted content in a summary steers the device's tools | Host permission rules; `ForkGuard`. No taint tracking ([design note](main-thread-privacy.md)) | Not measured |
 | Background confirmations wait forever | A background task blocks | Shown with `Foreground: false`; a timeout is not built | Waiting confirmations |
-| Complexity exceeds the gain | Maintenance burden | Opt-in, EXPERIMENTAL, landed per package | Review |
+| Complexity exceeds the gain | Maintenance burden | Opt-in, Stable ([STABILITY.md](../../STABILITY.md)), landed per package | Review |
 
 **Open questions:**
 
