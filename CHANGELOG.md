@@ -21,11 +21,42 @@ releases can be verified with `git log <prev-tag>..<tag> --oneline`.
   substrate for the self-evolving agent RFC (#306, item 1): reification and diff
   only — no evolution, flow-type checking, promotion gate, or memory evolution yet.
 
+### Fixed — forced final summary tool schemas, fork capture, and tool-choice none
+
+- `UnifiedAgent` now sends the active toolkit schemas alongside
+  `ToolChoice: "none"` on its max-iterations forced final summary call and
+  suppresses `WithForkCapture` recording for that fallback call, keeping the
+  prompt prefix aligned with normal rounds and preventing subsequent
+  `ForkSnapshot`/`ForkSummary` calls from inheriting `ToolChoice: "none"` or
+  the ephemeral max-iterations reminder.
+- `GeminiChatModel` now maps `model.ToolChoice` to Gemini
+  `tool_config.function_calling_config` (`"none"` -> `"NONE"`, `"auto"` ->
+  `"AUTO"`, `"required"` / named tool -> `"ANY"`), filters the declared
+  functions by a `ToolChoice.Tools` whitelist in the default and `"auto"`
+  modes, and `OllamaNativeChatModel` omits `tools` without logging a warning
+  when `ToolChoice.Mode == "none"`. Gemini requests used to drop the tool
+  choice, so the attempts of `model.GenerateStructuredOutput` that require a
+  tool call now force it there too, and fall back to `"auto"` when Gemini
+  rejects the forced call.
+
 ### Added — Completed-reply checkpoint history
 
 - Opt in to bounded in-memory checkpoint revisions and fork one into a fresh
   session. Forks retain conversation data without past grants, approvals, or
   runnable historical calls (#241, item 6).
+
+### Fixed — Main Thread own-note scheduling and sequential peer-before-own forks
+
+- `thread.Coordinator` now scales default `SummaryPolicy.OwnInit`
+  (`max(10000, CompactAt/2)`) and `OwnEvery` (`max(5000, CompactAt/16)`) with
+  the participant's reported compaction line, avoiding unused own-note forks
+  on large-window cloud models. `OwnInit < 0`, which used to select the
+  default, now disables own notes.
+- When a fork job runs both a peer summary and own notes, `Coordinator` now
+  finishes the peer summary (and unblocks waiting edge handovers) before
+  starting own notes sequentially. `participant.TeamParticipant.Fork` runs on
+  the master that took the snapshot, so notes that start after the next turn
+  built a new master are still written and offered to it.
 
 ### Changed
 
@@ -33,15 +64,38 @@ releases can be verified with `git log <prev-tag>..<tag> --oneline`.
   call IDs and names in response order) and `value.count` instead of a null
   value. The event excludes tool arguments and results (#304).
 
+### Fixed — Daytona workspace API compatibility
+
+- Replace the obsolete `/workspace/...` routes with the current Daytona
+  lifecycle `GET /sandbox/{idOrName}` lookup and the sandbox's toolbox proxy
+  routes for command execution and file operations. Command output is read from
+  the toolbox `result` field; `CommandTimeout` is also sent as the process
+  timeout. See [Daytona](docs/daytona.md).
+### Added — Genome provenance store
+
+- Experimental `genome.ProvenanceStore` (memory + JSON Lines file) records
+  append-only lifecycle events (capture/derive/express/rollback/diff) with
+  idempotent dedup (a reused key for a different event conflicts), a genome-owned
+  environment epoch, a log schema version, and optional signatures. Entries carry
+  `ParentSeq`, an entry-level parent link required on derive/rollback, so
+  `Lineage(ctx, store, seq)` walks the exact history (a revert keeps its full
+  chain) and `Blame(ctx, store, seq, key)` attributes a fragment within one
+  revision's chain; an unknown start seq is an error. The file store is
+  single-writer: Open holds an exclusive lock on a separate <log>.lock file
+  (ErrProvenanceLocked), a read-only open skips truncation for concurrent
+  Lineage/Blame, and a stale-write guard (size + os.SameFile) backs it up. Replay
+  validates the schema version and parent ordering (#306, item 1).
+
 ### Changed — Main Thread promoted to Stable
 
 - Promoted `pkg/agentscope/thread`, `pkg/agentscope/thread/participant`,
   `pkg/agentscope/thread/route` and the opt-in `agent` thread seams from
   Experimental to Stable in `STABILITY.md`, added the three `thread` packages
-  to `.github/scripts/api-compat.sh`, and recorded the five completed live
-  evaluations of the library, including the three that failed their
-  conditions, in `docs/design/main-thread.md` and `docs/main-thread.md`. Types
-  from packages that are not Stable keep their own tier.
+  to `.github/scripts/api-compat.sh`, and recorded the live evaluations of the
+  library in `docs/design/main-thread.md` and `docs/main-thread.md`: three with
+  the host switching sides, and two with the transfer, assign and report tools
+  on, which showed no lead. Types from packages that are not Stable keep their
+  own tier (#326).
 
 ## [v2.0.13] - 2026-12-21
 
