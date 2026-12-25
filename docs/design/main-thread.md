@@ -854,11 +854,14 @@ on its side, while Main Thread handed the conversation to the 4B edge 27 times
 in Amendment 23 and 64 times in Amendment 24, and to the cloud 6 and 2 times.
 Its edge made 62.8% and 67.1% of the main model calls, against 56.9% and 57.2%
 for `A4` and 52.4% and 52.7% for `A3-8K-own`. That should lower Main Thread's
-score, and its cloud cost too; by how much is not known. In Amendment 23 it
-does not seem to explain the missing lead: the 21 sessions with no transfer to
-the edge averaged 60.9, close to the 58.8 of `A4`. In Amendment 24 the 22 with
-none averaged 72.8, against 58.8. So these runs do not compare the context
-designs alone.
+score, and its cloud cost too; by how much is not known. In the sessions with
+no transfer to the edge, the difference from `A4` on the same tasks was 0.0
+[−15.8, +15.5] in Amendment 23 (21 sessions) and +12.9 [+0.8, +21.7] in
+Amendment 24 (22 sessions). Amendment 23 also still had the old handover, and
+its CI is wide, so this split does not show why that run had no lead. It was
+made afterwards, and sessions that go badly may be the ones that transfer, so
+it is only an indication. So these runs do not compare the context designs
+alone.
 
 Even so, after the compiler rounds Main Thread scored level with `A4` and above
 `A3-8K-own`. This does not prove that it equals `A4`: the CIs still allow a loss
