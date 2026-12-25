@@ -212,7 +212,8 @@ ports and deferred work, including realtime/TUI, SOP and model-context wiring.
   `ErrReplyInProgress`, `ErrNoForkSnapshot`, `ErrStaleSnapshot`,
   `MarkHandedOff`, `WithExclusiveTools`, `SubmitExternalResultContext` and
   `SubmitUserConfirmContext`) are Stable opt-in additions to the `agent`
-  package (alongside `types.ReplyHandedOff` in `types`). They let a host
+  package. `types.ReplyHandedOff` is Stable with them, although the rest of
+  `types` is not graded and the API gate does not check it. The seams let a host
   run several agents over one shared log (proposed in
   [issue #117](https://github.com/agentscope-ai/agentscope-go/issues/117))
   and are inert unless used: an agent that never uses them sends the same

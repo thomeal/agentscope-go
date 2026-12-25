@@ -24,13 +24,16 @@ modes, host rules and an optional classifier
 
 `thread`, `thread/participant` and `thread/route` are **Stable** (see
 [STABILITY.md](../STABILITY.md)). The repository tests are offline, with
-scripted participants and scripted models. Five completed live evaluations on
-long multi-turn coding sessions are recorded in
-[Main Thread design](design/main-thread.md#17-evidence). Main Thread scored
-higher than a summary handoff at each switch when the host planned the switches
-and left the transfer and assign tools out. With those tools on, no lead was
-shown. On DeepSeek it cost 1.67 times as much as the handoff [1.29, 2.06],
-before two later fixes, and was not run again.
+scripted participants and scripted models. Live evaluations on long multi-turn
+coding sessions are recorded in
+[Main Thread design](design/main-thread.md#17-evidence). With only the host
+switching sides, and the transfer, assign and report tools left out, Main
+Thread scored higher than a summary handoff at each switch in all three runs.
+In one of them, on DeepSeek, it cost 1.67 times as much [1.29, 2.06]; that was
+before #313 and was not run again. With the tools on, which is the default, two
+older runs showed no lead over the handoff. After up to three rounds of compiler
+errors their scores were close to its; before them, one run was clearly behind.
+There, only Main Thread could move turns between the sides.
 
 [Main Thread design](design/main-thread.md) explains why the runtime is
 shaped this way, what it replaces, how it behaves across failures, what the
@@ -593,9 +596,9 @@ instead of leaving it for recovery.
 
 * Repository tests are offline, with scripted participants and scripted
   models. The live evaluations cover planned switches with one local 8K model
-  (`Qwen3.5-4B`) and two cloud models. Two of the five ran with the transfer
-  and assign tools on and showed no lead over a summary handoff, and one failed
-  on cost; see [Evidence](design/main-thread.md#17-evidence).
+  (`Qwen3.5-4B`) and two cloud models. With the transfer, assign and report
+  tools on, no lead over a summary handoff has been shown; see
+  [Evidence](design/main-thread.md#17-evidence).
 * One Coordinator process per log; `FileStore` takes no file lock and keeps the
   whole log in memory.
 * Some state grows with the session: settled tasks stay in the Coordinator's

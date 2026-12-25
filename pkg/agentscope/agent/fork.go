@@ -27,10 +27,12 @@ var ErrNoForkSnapshot = errors.New("agent: no fork snapshot available")
 // the agent state.
 var ErrStaleSnapshot = errors.New("agent: snapshot no longer matches the agent state")
 
-// WithForkCapture enables fork capture: the core model-call
-// handler (after middleware, on the buffered and streaming paths) records a
-// copy of every request it is about to send, replacing the previous one.
-// Without it nothing is captured and nothing is allocated.
+// WithForkCapture enables fork capture: the core model-call handler (after
+// middleware, on the buffered and streaming paths) records a copy of every
+// request it is about to send, replacing the previous one. The forced final
+// summary call at the iteration limit is not recorded; its answer is part of
+// the delta that ForkSnapshot adds. Without this option nothing is captured
+// and nothing is allocated.
 func WithForkCapture() AgentOption {
 	return func(a *UnifiedAgent) { a.forkCaptureOn = true }
 }
@@ -84,7 +86,7 @@ func (a *UnifiedAgent) captureForkRequest(input *middleware.ModelCallInput) {
 	a.lastCapture = c
 }
 
-// ForkSnapshot is a forkable copy of the agent's latest model
+// ForkSnapshot is a forkable copy of the agent's latest captured model
 // request plus everything appended to the context since.
 type ForkSnapshot struct {
 	// Messages is the captured request followed by the delta since capture.
