@@ -2522,32 +2522,33 @@ Written on 2026-12-23, after Amendment 27 failed Condition 3a (`1.668x`) and bef
 
 ## Amendment 29: the graduation reading on a fourth, new set
 
-Written on 2026-12-28 (UTC), before any task of the new set exists. It is on the local branch `eval/graduation-long4`, which holds this harness, unchanged from `51e0ebc`, on `main` at `02178c7`.
+Written on 2026-12-28 (UTC), before any task of the new set exists. It is on the local branch `eval/graduation-long4`, which holds the harness of `51e0ebc` on `main` at `02178c7`, with the changes named below. The points marked "after review" were set on the same day, after an independent review and before any task was frozen or any model saw one.
 
 **Why.**
 - **The maintainer asked for it.** On [#326](https://github.com/agentscope-ai/agentscope-go/issues/326) (2026-12-28) the maintainer named two ways forward: "one fresh-task host-switching run (new tasks, tools off, same protocol as Amendment 28)", or graduating the packages and the Go API while the `transfer`, `assign_task` and `report` tools' schemas, prompts and default-on behavior stay Experimental.
 - **The user's decision on 2026-12-28.** Run the new tasks.
 
 **What differs from Amendment 28's run.**
-- **The library** is `main` at `02178c7`, the code that would graduate. It holds the merged #313 and #314, and the changes to `agent` and `model` since Amendment 28's build, which no run has covered. All three schemes run on it, in one process.
+- **The library** is `main` at `02178c7`, the code that would graduate. It holds the merged #313 and #314, and changes to `agent` and `model` since Amendment 28's build, which no run has covered. A reading of the diff found one that changes what this harness does (after review): since `94bd655`, a response that stops on its length limit loses its tool calls. With no text beside them the reply ends with an error, and with text it ends early. In Amendment 28's build the cut call answered with an error and the reply went on. `go.mod` also moves to Go 1.26.12, with newer dependencies. All three schemes run on this library, in one process.
 - **The tasks** are the new set `s2long4`.
 - **The hard stop** is $10 over the smoke and the run, instead of $15.
-- **The harness** gains the set and `stage0 graduation --amendment 29`, and nothing else.
+- **The harness** gains the set, `stage0 graduation --amendment 29`, and one change for all three schemes (after review): the edge's transport reports a length-stopped answer that carries tool calls as `tool_calls`, so the reply goes on as in Amendment 28. Without it, one cut call would end an `A4` or `A3-8K-own` session, while `MT-planned` would fail over to the cloud. The ledger keeps the server's own finish reason.
 - **Everything else is Amendment 28's:** the Platform API with `gpt-6-luna`, `Qwen3.5-4B` (BF16, 8K window) on vLLM, the three schemes, `--fixed-owners`, `--repeat 3`, `--repair-rounds 3`, `--canonical-replay`, the budgets, and Amendment 26's rules for backend failures and reruns.
 
 **The new set.** `s2.Long4()`, set `s2long4`: 12 tasks, four from each of three new authors, by Amendment 26's process.
-- **The brief** is the third set's, with the new names and domains, the third set's 12 IDs added to the ones to avoid, and `long3_*` added to the files not to read.
+- **The brief** is the third set's, with the new names and domains, the third set's 12 IDs added to the ones to avoid, `long3_*` added to the files not to read, and one sentence on limiting the test command to one task while working.
 - **The domains:**
   - healthcare, pharmacy and laboratory operations;
   - energy, utilities and manufacturing;
   - sports, leisure and hospitality.
 - **The freeze.** A note under this amendment records the hash before any model sees a task, and `TestLong4IsFrozen` pins the count and the hash. A task that fails the rule tests goes back to its author before the freeze.
 - **Fewer than 10 tasks at the freeze:** the run does not go ahead, and the user decides.
-- **Known exposures** are Amendment 26's: the authors are agents started from the maintainer's session, and may be given the root `CLAUDE.md`, the git status and a notes index that states earlier readings. None of these shows how a task is scored.
+- **Known exposures** are Amendment 26's: the authors are agents started from the user's session, and may be given the root `CLAUDE.md`, the git status and a notes index that states earlier readings. None of these shows how a task is scored.
 
 **Runs.** The binary is built on a clean tree at the freeze commit.
 - **Smoke, not read:** `--run grad-long4-smoke --arms MT-planned,A4,A3-8K-own --set s2long --limit-sessions 1 --repeat 1 --repair-rounds 3 --canonical-replay --fixed-owners --workers 3 --budget 10 --spent 0`. It checks what Amendment 26's smoke checks.
 - **Full run, 108 rows:** `--run grad-long4 --arms MT-planned,A4,A3-8K-own --set s2long4 --repeat 3 --repair-rounds 3 --canonical-replay --fixed-owners --workers 16 --cloud-slots 32 --local-slots 24 --budget 10 --spent <smoke>`.
+- **Rerun, if needed (after review):** `grad-long4-r`, on the same binary with `--only`, `--budget 10` and `--spent` set to the smoke's cost plus `grad-long4`'s ledger. The reading is then `stage0 graduation --amendment 29 --runs grad-long4,grad-long4-r`, with `--leave-out-failed` if a rerun session fails again.
 - **At the hard stop,** the run stops cleanly and the user decides whether to finish it. No score is read before then.
 
 **The graduation reading.** `stage0 graduation --amendment 29 --runs grad-long4`, after repairs, with the conditions of Amendments 26 to 28:
@@ -2559,11 +2560,12 @@ Written on 2026-12-28 (UTC), before any task of the new set exists. It is on the
 
 **What follows, set now.**
 - **There is one full run.** It is not repeated for a better result. Only rows with a backend failure rerun, as Amendment 26 says.
-- **The result goes on #326 either way,** with the limits below.
+- **The result goes on #326 either way,** with the limits below and the cost ratio to `A4` with its CI. The maintainer asked for "~parity cost", and condition 3 does not show parity, so whether the ratio meets that is the maintainer's call.
 - **PASS:** the proposal stays the graduation of all three packages.
-- **Anything else:** the proposal becomes the maintainer's narrower option.
+- **Any other completed reading:** the proposal becomes the maintainer's narrower option.
 
 **Limits.**
 - One local model, one 8K window, one cloud model, one workstation, one kind of task, 12 tasks.
 - The transfer, assign and report tools are off, so the run says nothing about them.
+- The library's rejection of length-stopped tool calls (`94bd655`) does not act in this run. As shipped, a cut edge call with no text ends the reply with an error, and Main Thread then fails over to the cloud.
 - `TeamParticipant`, classifier routing, latency on a device and privacy are not measured.

@@ -130,6 +130,10 @@ type fake struct {
 	probeTool  string
 	// malformed makes the next n probe answers invalid JSON.
 	malformed int
+	// cutCalls makes the next n local main requests answer with a tool call cut at the
+	// length limit, with cutText beside it.
+	cutCalls int
+	cutText  string
 	// onRequest runs before each model request is answered.
 	onRequest func()
 	// failAfter makes every model request past this many answer with a plain 400,
@@ -149,6 +153,18 @@ func (f *fake) failing(w http.ResponseWriter) bool {
 		writeJSON(w, map[string]any{"error": map[string]any{"message": "scripted failure"}})
 	}
 	return over
+}
+
+// cutCall answers a local request that offers write_file with a call cut at the length limit,
+// while cutCalls lasts.
+func (f *fake) cutCall(p parsedRequest) (decision, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cutCalls == 0 || !slices.Contains(p.tools, "write_file") {
+		return decision{}, false
+	}
+	f.cutCalls--
+	return decision{kind: kindMain, text: f.cutText, calls: []fakeToolCall{{Name: "write_file", Args: "{}"}}, status: "length"}, true
 }
 
 func newFake(t *testing.T, mode fakeMode, window int) *fake {
@@ -751,7 +767,10 @@ func (f *fake) chat(w http.ResponseWriter, raw []byte) {
 	if f.failing(w) {
 		return
 	}
-	d := f.decide(p)
+	d, cut := f.cutCall(p)
+	if !cut {
+		d = f.decide(p)
+	}
 	id := f.nextID()
 	message := map[string]any{"role": "assistant", "content": d.text}
 	if len(d.calls) > 0 {

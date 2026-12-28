@@ -98,7 +98,35 @@ func (l *Local) RoundTrip(r *http.Request) (*http.Response, error) {
 	if l.o.Dump != nil {
 		l.o.Dump(l.o.Arm, l.o.Session, SideLocal, role, out, ex.body)
 	}
+	ex.body = callsAsToolCalls(ex.body)
 	return rebuilt(r, ex), nil
+}
+
+// callsAsToolCalls gives a length-stopped answer that carries tool calls the finish reason
+// "tool_calls". The library since 94bd655 rejects such a batch and ends the reply; the build
+// of Amendment 28 ran the call, whose cut arguments answer with an error, and went on. The
+// ledger and the dump keep the server's own finish reason (prereg.md, Amendment 29).
+func callsAsToolCalls(body []byte) []byte {
+	var parsed map[string]any
+	if json.Unmarshal(body, &parsed) != nil {
+		return body
+	}
+	cs, _ := parsed["choices"].([]any)
+	if len(cs) == 0 {
+		return body
+	}
+	c, _ := cs[0].(map[string]any)
+	m, _ := c["message"].(map[string]any)
+	calls, _ := m["tool_calls"].([]any)
+	if c["finish_reason"] != "length" || len(calls) == 0 {
+		return body
+	}
+	c["finish_reason"] = "tool_calls"
+	out, err := json.Marshal(parsed)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 func (l *Local) record(r Row) {
