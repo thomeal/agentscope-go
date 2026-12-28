@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="294" viewBox="0 0 930 294" role="img" aria-label="The user talks to Main Thread, the loop on the device. A request routed locally is answered with the local model. Only a request routed to the cloud triggers the managed loop on the server, which has its own cloud model, compute and storage and sends back the result and a summary. Both can use the device&#x27;s tools; the managed loop calls them through Main Thread.">
+<style>
+.bg{fill:#FFFFFF;stroke:#D3D9E1}
+.zone{fill:#F7F9FB;stroke:#C5CDD7;stroke-dasharray:6 5}
+.box{fill:#FFFFFF;stroke:#556273;stroke-width:1.4}
+.in{fill:#FFFFFF;stroke:#8A96A5;stroke-width:1.1}
+.edge{fill:#DDF2EE;stroke:#0A7566;stroke-width:1.8}
+.cloud{fill:#E6ECFB;stroke:#2650BD;stroke-width:1.8}
+.l{stroke:#556273;stroke-width:1.6}
+.le{stroke:#0A7566;stroke-width:1.4}
+.lc{stroke:#2650BD;stroke-width:1.4}
+.zt{fill:#556273;font:600 13px 'Segoe UI', -apple-system, 'Helvetica Neue', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif}
+.tb{fill:#17202B;font:600 13px 'Segoe UI', -apple-system, 'Helvetica Neue', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif}
+.ts{fill:#556273;font:400 12px 'Segoe UI', -apple-system, 'Helvetica Neue', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif}
+.tl{fill:#2650BD;font:500 12.5px 'Segoe UI', -apple-system, 'Helvetica Neue', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif}
+.te{fill:#0A7566;font:700 16px 'Segoe UI', -apple-system, 'Helvetica Neue', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif}
+.tg{fill:#0A7566;font:500 12.5px 'Segoe UI', -apple-system, 'Helvetica Neue', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif}
+.tc{fill:#2650BD;font:700 16px 'Segoe UI', -apple-system, 'Helvetica Neue', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif}
+
+</style>
+<defs><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#556273"/></marker><marker id="le" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0A7566"/></marker><marker id="lc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2650BD"/></marker></defs>
+<rect class="bg" x="0.5" y="0.5" width="929" height="293" rx="8"/>
+<rect class="zone" x="124" y="20" width="284" height="254" rx="12"/>
+<text class="zt" x="144" y="46" text-anchor="start">Device</text>
+<rect class="zone" x="594" y="20" width="316" height="254" rx="12"/>
+<text class="zt" x="612" y="46" text-anchor="start">Server</text>
+<rect class="box" x="20" y="72" width="72" height="64" rx="8"/>
+<text class="tb" x="56.0" y="109.0" text-anchor="middle">User</text>
+<rect class="edge" x="144" y="62" width="244" height="84" rx="8"/>
+<text class="te" x="266.0" y="101.0" text-anchor="middle">Main Thread</text>
+<text class="ts" x="266.0" y="120.0" text-anchor="middle">main loop, routes each request</text>
+<rect class="cloud" x="612" y="62" width="280" height="84" rx="8"/>
+<text class="tc" x="752.0" y="101.0" text-anchor="middle">Managed loop</text>
+<text class="ts" x="752.0" y="120.0" text-anchor="middle">runs only when triggered</text>
+<line class="l" x1="92" y1="104" x2="144" y2="104" marker-start="url(#l)" marker-end="url(#l)"/>
+<line class="lc" x1="388" y1="78" x2="612" y2="78" marker-end="url(#lc)"/>
+<text class="tl" x="501" y="70" text-anchor="middle">routed to the cloud</text>
+<line class="lc" x1="612" y1="104" x2="388" y2="104" marker-end="url(#lc)"/>
+<text class="tl" x="501" y="97" text-anchor="middle">result, summary</text>
+<line class="lc" x1="612" y1="130" x2="388" y2="130" marker-start="url(#lc)" marker-end="url(#lc)"/>
+<text class="tl" x="501" y="149" text-anchor="middle">device tool calls</text>
+<text class="tg" x="190" y="178" text-anchor="start">routed locally</text>
+<line class="le" x1="182" y1="146" x2="182" y2="200" marker-start="url(#le)" marker-end="url(#le)"/>
+<rect class="in" x="144" y="200" width="117" height="56" rx="8"/>
+<text class="tb" x="202.5" y="233.0" text-anchor="middle">Local model</text>
+<line class="le" x1="350" y1="146" x2="350" y2="200" marker-start="url(#le)" marker-end="url(#le)"/>
+<rect class="in" x="271" y="200" width="117" height="56" rx="8"/>
+<text class="tb" x="329.5" y="233.0" text-anchor="middle">Device tools</text>
+<line class="lc" x1="658.0" y1="146" x2="658.0" y2="200" marker-start="url(#lc)" marker-end="url(#lc)"/>
+<rect class="in" x="612" y="200" width="92" height="56" rx="8"/>
+<text class="tb" x="658.0" y="233.0" text-anchor="middle">Cloud model</text>
+<line class="lc" x1="756.0" y1="146" x2="756.0" y2="200" marker-start="url(#lc)" marker-end="url(#lc)"/>
+<rect class="in" x="714" y="200" width="84" height="56" rx="8"/>
+<text class="tb" x="756.0" y="225.0" text-anchor="middle">Compute</text>
+<text class="ts" x="756.0" y="244.0" text-anchor="middle">on demand</text>
+<line class="lc" x1="850.0" y1="146" x2="850.0" y2="200" marker-start="url(#lc)" marker-end="url(#lc)"/>
+<rect class="in" x="808" y="200" width="84" height="56" rx="8"/>
+<text class="tb" x="850.0" y="225.0" text-anchor="middle">Storage</text>
+<text class="ts" x="850.0" y="244.0" text-anchor="middle">until deleted</text>
+</svg>
