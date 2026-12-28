@@ -2569,3 +2569,27 @@ Written on 2026-12-28 (UTC), before any task of the new set exists. It is on the
 - The transfer, assign and report tools are off, so the run says nothing about them.
 - The library's rejection of length-stopped tool calls (`94bd655`) does not act in this run. As shipped, a cut edge call with no text ends the reply with an error, and Main Thread then fails over to the cloud.
 - `TeamParticipant`, classifier routing, latency on a device and privacy are not measured.
+
+### Freeze note
+
+Written on 2026-12-28 at 04:01 UTC, before any model has seen a task.
+
+**The fourth long set is frozen** at `8d24293e3464e7bf5832dbc5d9976200c17dc2d1cd45fc893e367a5a36df739e`.
+- **Size and shape:** 12 tasks, four from each author. They have 26 to 32 turns, 11 to 14 switches, 12 to 16 cloud turns and 12 to 16 local turns, 8 to 10 carries and 34 to 53 hidden tests. With every carry forgotten, a task's solution scores 0.40 to 0.62.
+- **Tests:** every task passes the rule tests, and the whole `s2` suite passes on this commit. `TestLong4IsFrozen` pins the count and the hash. No task went back to its author.
+- **The tasks:**
+  - **Author A** (healthcare, pharmacy and laboratory operations): `s2-long4-a01-blood-bank`, `a02-sterile-trays`, `a03-assay-qc`, `a04-refill-desk`.
+  - **Author B** (energy, utilities and manufacturing): `s2-long4-b01-merit-dispatch`, `b02-isolation-permits`, `b03-bar-cutting`, `b04-water-reads`.
+  - **Author C** (sports, leisure and hospitality): `s2-long4-c01-regatta-scoring`, `c02-ski-hire`, `c03-wine-cellar`, `c04-trail-guide`.
+- **The briefs** are in `experiments/stage0/long4-briefs.md`. Each author got its brief as a file, `BRIEF.md`, at the top of its worktree. No clarification was sent.
+
+**Timing.** The plan was committed at 03:10:05 UTC (`7cb972c`). Each author's first command is at 03:10:36, and the last report came at 03:58:19. The review's changes (`9b71d9b`) were committed while the authors worked. They touch no file the authors could see.
+
+**What the authors saw.** All three report that their session started with context they had not asked for: the root `CLAUDE.md`, a notes index that names the schemes and gives earlier results, recent commit titles, and some of the user's messages about this evaluation. The user's messages are new against Amendment 26's exposures. The authors say that they did not use any of it or follow it up. None of it shows how a task is scored.
+
+**Path audit.** A script went through every tool call and result in the three transcripts, for paths outside the author's worktree, the names of forbidden files and commands that read history.
+- No author opened a file of another set or another author, or ran a command that reads history.
+- All three listed `s2/`, which showed file names of the earlier sets or of the other authors.
+- A and C read the output of their own background tests, in the session's task folder. C also wrote a small file to `/tmp` and removed it.
+
+The session that runs this evaluation read the authors' reports and the shape of the tasks, but no turn or hidden test, before the freeze.
