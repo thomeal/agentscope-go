@@ -35,12 +35,12 @@ import (
 )
 
 const usage = `usage:
-  stage0 run --run NAME --arms A0,A3-8K,... --set pilot|acceptance|cpilot|cacceptance|s2|s2acceptance|s2long|s2long2|s2long3|s3pilot|s3acceptance --n N
+  stage0 run --run NAME --arms A0,A3-8K,... --set pilot|acceptance|cpilot|cacceptance|s2|s2acceptance|s2long|s2long2|s2long3|s2long4|s3pilot|s3acceptance --n N
              --workers W --local-slots L --cloud-slots C --budget USD --spent USD [--limit-sessions K] [--repeat R]
              [--classifiers decisions,piccolo,jev --piccolo-url URL --piccolo-model NAME] [--routes FILE]
-  stage0 route-tasks --run NAME --set s2|s2acceptance|s2long|s2long2|s2long3 --classifiers decisions|piccolo|jev --theta T --budget USD --spent USD
+  stage0 route-tasks --run NAME --set s2|s2acceptance|s2long|s2long2|s2long3|s2long4 --classifiers decisions|piccolo|jev --theta T --budget USD --spent USD
   stage0 report --runs a,b --out dir [--theta decisions/R2=0.7,decisions/R3=0.8]
-  stage0 graduation --runs a,b [--amendment 23|26|27|28] [--leave-out-failed] [--json FILE]
+  stage0 graduation --runs a,b [--amendment 23|26|27|28|29] [--leave-out-failed] [--json FILE]
 `
 
 const defaultRunsDir = "experiments/stage0/runs"
@@ -101,8 +101,8 @@ func cmdGraduation(args []string, stdout io.Writer) error {
 	fs.SetOutput(stdout)
 	runs := fs.String("runs", "", "comma-separated runs, later ones replacing earlier rows")
 	jsonPath := fs.String("json", "", "also write the reading as JSON to this file")
-	amendment := fs.Int("amendment", 23, "the amendment whose reading to take: 23 (s2long2), 26, 27 or 28 (s2long3)")
-	leaveOut := fs.Bool("leave-out-failed", false, "Amendments 26, 27 and 28 only, after the rerun: leave out the sessions that still have a backend failure")
+	amendment := fs.Int("amendment", 23, "the amendment whose reading to take: 23 (s2long2), 26, 27 or 28 (s2long3), or 29 (s2long4)")
+	leaveOut := fs.Bool("leave-out-failed", false, "Amendments 26 to 29 only, after the rerun: leave out the sessions that still have a backend failure")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -113,7 +113,7 @@ func cmdGraduation(args []string, stdout io.Writer) error {
 	if !ok {
 		return fmt.Errorf("graduation: no reading is registered for Amendment %d", *amendment)
 	}
-	if *leaveOut && rd.Amendment != 26 && rd.Amendment != 27 && rd.Amendment != 28 {
+	if *leaveOut && rd.Amendment < 26 {
 		return fmt.Errorf("graduation: --leave-out-failed is Amendment 26's rule, not Amendment %d's", rd.Amendment)
 	}
 	d, err := report.Load(strings.Split(runDirs(*runs), ",")...)
@@ -198,7 +198,7 @@ func parseRunFlags(args []string, out io.Writer) (*runFlags, error) {
 	f := &runFlags{}
 	fs.StringVar(&f.run, "run", "", "run name; files go to <dir>/<run>")
 	fs.StringVar(&f.armList, "arms", "", "comma-separated arms")
-	fs.StringVar(&f.set, "set", "", "pilot, acceptance, cpilot, cacceptance, s2, s2acceptance, s2long, s2long2, s2long3, s3pilot or s3acceptance")
+	fs.StringVar(&f.set, "set", "", "pilot, acceptance, cpilot, cacceptance, s2, s2acceptance, s2long, s2long2, s2long3, s2long4, s3pilot or s3acceptance")
 	fs.IntVar(&f.n, "n", 0, "number of sessions for an acceptance set")
 	fs.IntVar(&f.workers, "workers", 1, "parallel sessions")
 	fs.IntVar(&f.localSlots, "local-slots", 24, "in-flight local requests")
@@ -349,7 +349,7 @@ func loadSet(set string, n, limit int) ([]corpus.Session, []corpus.CBench, error
 			return nil, nil, errors.New("--n must be positive for an acceptance set")
 		}
 		benches = corpus.CBenchAcceptance(n)
-	case "s2", "s2acceptance", "s2long", "s2long2", "s2long3", "s3pilot", "s3acceptance":
+	case "s2", "s2acceptance", "s2long", "s2long2", "s2long3", "s2long4", "s3pilot", "s3acceptance":
 		return nil, nil, nil
 	default:
 		return nil, nil, fmt.Errorf("unknown set %q", set)
@@ -367,7 +367,7 @@ func (f *runFlags) tasks() []s2.Task {
 }
 
 func isS2(set string) bool {
-	return set == "s2" || set == "s2acceptance" || set == "s2long" || set == "s2long2" || set == "s2long3"
+	return set == "s2" || set == "s2acceptance" || set == "s2long" || set == "s2long2" || set == "s2long3" || set == "s2long4"
 }
 
 // s2Tasks returns the tasks of an s2 set, and nothing for any other set.
@@ -384,6 +384,8 @@ func s2Tasks(set string, limit int) []s2.Task {
 		tasks = s2.Long2()
 	case "s2long3":
 		tasks = s2.Long3()
+	case "s2long4":
+		tasks = s2.Long4()
 	}
 	if limit > 0 {
 		tasks = tasks[:min(limit, len(tasks))]
@@ -446,7 +448,7 @@ func cmdRouteTasks(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("route-tasks", flag.ContinueOnError)
 	fs.SetOutput(stdout)
 	fs.StringVar(&f.run, "run", "", "run name; files go to <dir>/<run>")
-	fs.StringVar(&f.set, "set", "s2acceptance", "s2, s2acceptance, s2long, s2long2 or s2long3")
+	fs.StringVar(&f.set, "set", "s2acceptance", "s2, s2acceptance, s2long, s2long2, s2long3 or s2long4")
 	fs.StringVar(&f.classifierList, "classifiers", "decisions", "the one classifier: decisions, piccolo or jev")
 	fs.Float64Var(&theta, "theta", 0.8, "a local route below this confidence goes to the cloud")
 	fs.Float64Var(&f.budget, "budget", 0, "cloud hard stop in USD, across all runs")

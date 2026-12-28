@@ -40,12 +40,12 @@ func estimateTokens(files map[string]string) int {
 
 // allTasks is every workload. Every rule on a task holds for each of them, within its limits.
 func allTasks() []Task {
-	return append(append(append(append(Tasks(), Acceptance()...), Long()...), Long2()...), Long3()...)
+	return append(append(Tasks(), Acceptance()...), longTasks()...)
 }
 
 // longTasks are the long sets, which keep the long limits.
 func longTasks() []Task {
-	return append(append(Long(), Long2()...), Long3()...)
+	return append(append(append(Long(), Long2()...), Long3()...), Long4()...)
 }
 
 // taskLimits are the sizes a task must keep to.

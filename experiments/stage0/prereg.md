@@ -2519,3 +2519,51 @@ Written on 2026-12-23, after Amendment 27 failed Condition 3a (`1.668x`) and bef
   - `MT-planned` `fork_own` calls dropped from `331` (Amendment 27) to **`0`**, with `261` `fork_peer` calls (`7.25/sess`, `0` failures) hitting **`97.1%`** prompt cache (`9,437,411 / 9,723,463` tokens cached) at `$0.00814/sess` (below `A4` `brief`'s `$0.01000/sess` across 305 calls).
   - `MT-planned` `main` averaged `$0.04166/sess` (`96.6%` cache hit) vs `A4` `main`'s `$0.04361/sess` (`96.6%` cache hit).
   - Mean session wall time: `MT-planned` `632.5s` vs `A3-8K-own` `728.8s` vs `A4` `852.8s`.
+
+## Amendment 29: the graduation reading on a fourth, new set
+
+Written on 2026-12-28 (UTC), before any task of the new set exists. It is on the local branch `eval/graduation-long4`, which holds this harness, unchanged from `51e0ebc`, on `main` at `02178c7`.
+
+**Why.**
+- **The maintainer asked for it.** On [#326](https://github.com/agentscope-ai/agentscope-go/issues/326) (2026-12-28) the maintainer named two ways forward: "one fresh-task host-switching run (new tasks, tools off, same protocol as Amendment 28)", or graduating the packages and the Go API while the `transfer`, `assign_task` and `report` tools' schemas, prompts and default-on behavior stay Experimental.
+- **The user's decision on 2026-12-28.** Run the new tasks.
+
+**What differs from Amendment 28's run.**
+- **The library** is `main` at `02178c7`, the code that would graduate. It holds the merged #313 and #314, and the changes to `agent` and `model` since Amendment 28's build, which no run has covered. All three schemes run on it, in one process.
+- **The tasks** are the new set `s2long4`.
+- **The hard stop** is $10 over the smoke and the run, instead of $15.
+- **The harness** gains the set and `stage0 graduation --amendment 29`, and nothing else.
+- **Everything else is Amendment 28's:** the Platform API with `gpt-6-luna`, `Qwen3.5-4B` (BF16, 8K window) on vLLM, the three schemes, `--fixed-owners`, `--repeat 3`, `--repair-rounds 3`, `--canonical-replay`, the budgets, and Amendment 26's rules for backend failures and reruns.
+
+**The new set.** `s2.Long4()`, set `s2long4`: 12 tasks, four from each of three new authors, by Amendment 26's process.
+- **The brief** is the third set's, with the new names and domains, the third set's 12 IDs added to the ones to avoid, and `long3_*` added to the files not to read.
+- **The domains:**
+  - healthcare, pharmacy and laboratory operations;
+  - energy, utilities and manufacturing;
+  - sports, leisure and hospitality.
+- **The freeze.** A note under this amendment records the hash before any model sees a task, and `TestLong4IsFrozen` pins the count and the hash. A task that fails the rule tests goes back to its author before the freeze.
+- **Fewer than 10 tasks at the freeze:** the run does not go ahead, and the user decides.
+- **Known exposures** are Amendment 26's: the authors are agents started from the maintainer's session, and may be given the root `CLAUDE.md`, the git status and a notes index that states earlier readings. None of these shows how a task is scored.
+
+**Runs.** The binary is built on a clean tree at the freeze commit.
+- **Smoke, not read:** `--run grad-long4-smoke --arms MT-planned,A4,A3-8K-own --set s2long --limit-sessions 1 --repeat 1 --repair-rounds 3 --canonical-replay --fixed-owners --workers 3 --budget 10 --spent 0`. It checks what Amendment 26's smoke checks.
+- **Full run, 108 rows:** `--run grad-long4 --arms MT-planned,A4,A3-8K-own --set s2long4 --repeat 3 --repair-rounds 3 --canonical-replay --fixed-owners --workers 16 --cloud-slots 32 --local-slots 24 --budget 10 --spent <smoke>`.
+- **At the hard stop,** the run stops cleanly and the user decides whether to finish it. No score is read before then.
+
+**The graduation reading.** `stage0 graduation --amendment 29 --runs grad-long4`, after repairs, with the conditions of Amendments 26 to 28:
+1. **`MT-planned` − `A4`:** the CI lies above 0, and the mean is at least 5 points.
+2. **`MT-planned` − `A3-8K-own`:** the CI does not lie wholly below 0.
+3. **The cost ratio `MT-planned` / `A4`:** its CI does not lie wholly above 1.
+
+`MT-planned` passes when all three hold. Passing 2 or 3 is not evidence of parity. The cost ratio to `A3-8K-own`, and the differences before repairs, are reported beside them and are not conditions.
+
+**What follows, set now.**
+- **There is one full run.** It is not repeated for a better result. Only rows with a backend failure rerun, as Amendment 26 says.
+- **The result goes on #326 either way,** with the limits below.
+- **PASS:** the proposal stays the graduation of all three packages.
+- **Anything else:** the proposal becomes the maintainer's narrower option.
+
+**Limits.**
+- One local model, one 8K window, one cloud model, one workstation, one kind of task, 12 tasks.
+- The transfer, assign and report tools are off, so the run says nothing about them.
+- `TeamParticipant`, classifier routing, latency on a device and privacy are not measured.

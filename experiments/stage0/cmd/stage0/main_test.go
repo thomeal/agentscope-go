@@ -621,6 +621,12 @@ func TestNebiusBackendWiresKeyPricesManifestAndGraduation27(t *testing.T) {
 	if !strings.Contains(out.String(), "Graduation reading (Amendment 28)") {
 		t.Errorf("unexpected graduation 28 output:\n%s", out.String())
 	}
+	out.Reset()
+	errb.Reset()
+	if code := realMain([]string{"graduation", "--amendment", "29", "--leave-out-failed", "--runs", gDir}, &out, &errb); code == 0 ||
+		!strings.Contains(errb.String(), "read on s2long4 alone") {
+		t.Errorf("graduation 29 on s2long3: exit %d: %s", code, errb.String())
+	}
 }
 
 func TestNebiusAuthErrorHaltsWithExit3DropsRowsAndScrubsEveryOutput(t *testing.T) {
