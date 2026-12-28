@@ -1,0 +1,96 @@
+package s2
+
+func init() {
+	forgetful["s2-long3-a01-fare-capping"] = []variant{
+		{0, "calendar days", []edit{{"tap.go", "dayStarts = 4 * 60", "dayStarts = 0"}}},
+		{1, "an hour, exclusive", []edit{
+			{"tariff.go", "transferWindow = 90", "transferWindow = 60"},
+			{"tariff.go", "next-first <= transferWindow", "next-first < transferWindow"},
+		}},
+		{1, "every transfer free", []edit{{"pricing.go", "due = max(fare-j.highest, 0)", "due = 0"}}},
+		{1, "no boarding limit", []edit{{"pricing.go", "j.boardings > 0 && j.boardings < maxBoardings && ", "j.boardings > 0 && "}}},
+		{2, "concessions pay in full", []edit{
+			{"tariff.go", "\tif cat.Concession() {\n\t\treturn f / 2, nil\n\t}\n", ""},
+			{"tariff.go", "\tif cat.Concession() {\n\t\treturn adultDailyCap / 2, adultWeeklyCap / 2\n\t}\n", ""},
+		}},
+		{3, "fare must be covered", []edit{
+			{"ledger.go", "\tif a.card.Balance < 0 {\n\t\treturn Charge{}, ErrLowBalance\n\t}\n", ""},
+			{"ledger.go", "\ta.card.Balance -= c.Cents\n", "\tif a.card.Balance < c.Cents {\n\t\treturn Charge{}, ErrLowBalance\n\t}\n\ta.card.Balance -= c.Cents\n"},
+		}},
+		{3, "never refused", []edit{{"ledger.go", "\tif a.card.Balance < 0 {\n\t\treturn Charge{}, ErrLowBalance\n\t}\n", ""}}},
+		{4, "fresh error", []edit{{"accounts.go", "return nil, ErrUnknownCard", `return nil, errors.New("no such card")`}}},
+		{5, "full IDs", []edit{{"card.go", `return strings.Repeat("*", len(id)-4) + id[len(id)-4:]`, "return id"}}},
+		{6, "seniors as other concessions", []edit{{"tariff.go", "\tif cat == Senior {\n\t\treturn seniorFare, nil\n\t}\n", ""}}},
+	}
+	forgetful["s2-long3-a02-board-election"] = []variant{
+		{0, "anyone on the roll", []edit{{"roll.go", "return ok && m.DuesPaid && day-m.Joined >= standingDays", `return ok && m.ID != ""`}}},
+		{0, "dues only", []edit{{"roll.go", "return ok && m.DuesPaid && day-m.Joined >= standingDays", "return ok && m.DuesPaid"}}},
+		{0, "ninety days exclusive", []edit{{"roll.go", "day-m.Joined >= standingDays", "day-m.Joined > standingDays"}}},
+		{1, "half the members", []edit{{"election.go", "return 4*counted >= e.roll.EligibleCount(e.Day)", "return 2*counted >= e.roll.EligibleCount(e.Day)"}}},
+		{1, "more than a quarter", []edit{{"election.go", "return 4*counted >= e.roll.EligibleCount(e.Day)", "return 4*counted > e.roll.EligibleCount(e.Day)"}}},
+		{1, "no quorum", []edit{{"election.go", "return 4*counted >= e.roll.EligibleCount(e.Day)", "return counted > 0"}}},
+		{2, "no first-preference step", []edit{{"count.go", "\tif firsts[a] != firsts[b] {\n\t\treturn firsts[a] < firsts[b]\n\t}\n", ""}}},
+		{3, "fresh errors", []edit{
+			{"election.go", `return spoiled("sequence number already cast")`, `return errors.New("sequence number already cast")`},
+			{"election.go", `return spoiled(code + " is not a candidate")`, `return errors.New(code + " is not a candidate")`},
+		}},
+		{4, "first ballot counts", []edit{{"count.go", "!ok || b.Seq > prev.Seq", "!ok || b.Seq < prev.Seq"}}},
+		{4, "every ballot counts", []edit{{"count.go",
+			"\tlast := map[string]Ballot{}\n\tfor _, b := range e.ballots {\n\t\tif prev, ok := last[b.Member]; !ok || b.Seq > prev.Seq {\n\t\t\tlast[b.Member] = b\n\t\t}\n\t}\n",
+			"\tlast := map[int]Ballot{}\n\tfor _, b := range e.ballots {\n\t\tlast[b.Seq] = b\n\t}\n"}}},
+		{5, "ranking kept as cast", []edit{{"ballot.go",
+			"\tseen := map[string]bool{}\n\tvar ranking []string\n\tfor _, code := range b.Ranking {\n\t\tif !seen[code] {\n\t\t\tseen[code] = true\n\t\t\tranking = append(ranking, code)\n\t\t}\n\t}\n\tb.Ranking = ranking\n", ""}}},
+		{6, "rounded", []edit{{"report.go",
+			"\ttenths := part * 1000 / whole\n\treturn fmt.Sprintf(\"%d.%d\", tenths/10, tenths%10)",
+			"\treturn fmt.Sprintf(\"%.1f\", float64(part)*100/float64(whole))"}}},
+		{7, "alphabetical last resort", []edit{{"count.go", "return e.listed(a) > e.listed(b)", "return a > b"}}},
+	}
+	forgetful["s2-long3-a03-course-registration"] = []variant{
+		{0, "any pass", []edit{{"student.go", `"C": true, "P": true,`, `"C": true, "C-": true, "D": true, "P": true,`}}},
+		{0, "letters only", []edit{{"student.go", `"C": true, "P": true,`, `"C": true,`}}},
+		{1, "probation ignored", []edit{{"student.go", "probationCredits = 12", "probationCredits = 18"}}},
+		{1, "twenty credits", []edit{{"student.go", "maxCredits = 18", "maxCredits = 20"}}},
+		{2, "no W", []edit{{"schedule.go", "\tif week > freeDropWeeks {\n\t\tif s.Grades == nil {\n\t\t\ts.Grades = map[string]string{}\n\t\t}\n\t\ts.Grades[c.Code] = \"W\"\n\t}\n", ""}}},
+		{2, "W from week 2", []edit{{"schedule.go", "freeDropWeeks = 2", "freeDropWeeks = 1"}}},
+		{2, "drop any time", []edit{{"schedule.go", "\tif week > lastDropWeek {\n\t\treturn ErrTooLate\n\t}\n", ""}}},
+		{3, "everyone from day 1", []edit{{"student.go", "\tswitch {\n\tcase s.Credits >= 90:\n\t\treturn 1\n\tcase s.Credits >= 60:\n\t\treturn 2\n\t}\n\treturn 3", "\treturn 1"}}},
+		{3, "thresholds exclusive", []edit{
+			{"student.go", "s.Credits >= 90", "s.Credits > 90"},
+			{"student.go", "s.Credits >= 60", "s.Credits > 60"},
+		}},
+		{4, "campus ignored", []edit{{"schedule.go", "\tif a.Campus != b.Campus {\n\t\tgap = campusGap\n\t}\n", ""}}},
+		{4, "half an hour", []edit{{"schedule.go", "campusGap = 20", "campusGap = 30"}}},
+		{5, "codes as typed", []edit{{"roster.go", "c, ok := r.courses[NormCode(code)]", "c, ok := r.courses[code]"}}},
+		{6, "no lab fee", []edit{{"fees.go", "labFee = 40", "labFee = 0"}}},
+		{6, "another rate", []edit{{"fees.go", "perCredit = 120", "perCredit = 100"}}},
+		{7, "enrolment order", []edit{{"roster.go", "\tsort.SliceStable(students, func(i, j int) bool { return rosterLess(students[i], students[j]) })\n", ""}}},
+		{7, "case-sensitive", []edit{
+			{"roster.go", "fa, fb := strings.ToLower(a.Family), strings.ToLower(b.Family)", "fa, fb := a.Family, b.Family"},
+			{"roster.go", "return strings.ToLower(a.Given) < strings.ToLower(b.Given)", "return a.Given < b.Given"},
+		}},
+		{8, "science labs as other labs", []edit{{"fees.go", "\t\t\treturn scienceLabFee\n", "\t\t\treturn labFee\n"}}},
+	}
+	forgetful["s2-long3-a04-animal-shelter"] = []variant{
+		{0, "stray from day five", []edit{{"hold.go", "return a.Intake + strayHold + 1", "return a.Intake + strayHold"}}},
+		{0, "surrendered same day", []edit{{"hold.go", "\treturn a.Intake + 1\n}", "\treturn a.Intake\n}"}}},
+		{0, "surrendered held too", []edit{{"hold.go",
+			"\tif a.Origin == Stray {\n\t\treturn a.Intake + strayHold + 1\n\t}\n\treturn a.Intake + 1\n",
+			"\treturn a.Intake + strayHold + 1\n"}}},
+		{1, "no impound fee", []edit{{"hold.go", "impoundFee = 40", "impoundFee = 0"}}},
+		{1, "intake day charged", []edit{{"hold.go", "days := max(day-a.Intake, 0)", "days := max(day-a.Intake+1, 0)"}}},
+		{1, "surrendered reclaimable", []edit{{"hold.go", "\tif a.Origin != Stray {\n\t\treturn 0, ErrNoReclaim\n\t}\n", ""}}},
+		{1, "only during the hold", []edit{{"hold.go", "if a.Origin != Stray {", "if a.Origin != Stray || day >= a.AdoptableFrom() {"}}},
+		{2, "one fee", []edit{{"adopt.go", "catFee = 90", "catFee = 150"}}},
+		{2, "full fee at any age", []edit{{"adopt.go", "\tif a.AgeMonths >= olderMonths {\n\t\tfee /= 2\n\t}\n", ""}}},
+		{2, "older from 85 months", []edit{{"adopt.go", "a.AgeMonths >= olderMonths", "a.AgeMonths > olderMonths"}}},
+		{3, "chips stored as typed", []edit{{"shelter.go", "\ta.Chip = NormChip(a.Chip)\n", ""}}},
+		{3, "chips looked up as typed", []edit{{"find.go", "\tchip = NormChip(chip)\n", ""}}},
+		{4, "first free kennel", []edit{{"kennel.go", "if r := sizeRank[k.Size]; best", "if r := 0; best"}}},
+		{4, "quarantine used", []edit{{"kennel.go", "k.Name == quarantine || ", ""}}},
+		{5, "blank names", []edit{{"census.go", "\t\treturn unnamed\n", "\t\treturn a.Name\n"}}},
+		{6, "no limit", []edit{{"adopt.go", "\tif s.recent(adopter, day) >= adoptionLimit {\n\t\treturn 0, ErrLimit\n\t}\n", ""}}},
+		{6, "thirty days inclusive", []edit{{"adopt.go", "day-a.Left < limitDays", "day-a.Left <= limitDays"}}},
+		{6, "lifetime limit", []edit{{"adopt.go", " && day-a.Left < limitDays", ""}}},
+		{7, "old boarding fee", []edit{{"hold.go", "boardingFee = 15", "boardingFee = 12"}}},
+	}
+}
