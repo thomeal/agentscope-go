@@ -2593,3 +2593,44 @@ Written on 2026-12-28 at 04:01 UTC, before any model has seen a task.
 - A and C read the output of their own background tests, in the session's task folder. C also wrote a small file to `/tmp` and removed it.
 
 The session that runs this evaluation read the authors' reports and the shape of the tasks, but no turn or hidden test, before the freeze.
+
+### Result of Amendment 29 (`grad-long4`, commit `3903746`)
+
+Written on 2026-12-28, after the reading.
+
+**Verdict: PASS.** All three conditions hold, on tasks that no earlier run had read.
+
+| Comparison, after repairs | Difference or ratio | 95% CI | Condition |
+|---|---|---|---|
+| Score, `MT-planned` − `A4` | +29.1 points (66.4 against 37.2) | [+13.1, +44.2] | 1, PASS |
+| Score, `MT-planned` − `A3-8K-own` | +47.8 points (66.4 against 18.5) | [+33.1, +62.1] | 2, PASS |
+| Session cost, `MT-planned` / `A4` | 0.921 ($0.0618 against $0.0671) | [0.757, 1.088] | 3, PASS |
+| Session cost, `MT-planned` / `A3-8K-own` | 0.740 ($0.0618 against $0.0835) | [0.638, 0.879] | none |
+
+Before repairs the score differences are +31.3 [+13.0, +48.7] and +45.1 [+29.5, +60.2].
+
+**The runs.**
+- **Smoke:** `grad-long4-smoke` met every check, 3/3 rows, $0.1384.
+- **Full run:** 108/108 rows in one go, from 04:18:29 to 06:26:50 UTC, $7.6475. With the smoke that is $7.7859, under the $10 stop. There was no rerun.
+- **Owners:** 240 handovers each way in `MT-planned`, all by the script. There was no transfer, assignment, failover or thread error.
+- **Calls:** 10,369 of 10,372 cloud calls returned HTTP 200. The other three are below. The local server's 199 failed calls are refusals at the 8K window.
+
+**Three `A3-8K-own` sessions ended early,** each on an HTTP 400 from the cloud:
+- `a03-assay-qc` at turn 25 and `c04-trail-guide~r2` at turn 22: `Request blocked.`, with no reason given.
+- `a04-refill-desk~r3` at turn 18: a tool name in the history did not match the allowed pattern.
+
+By Amendment 26's rule a 4xx is not a backend failure, so they are not rerun and count with the score of the work done so far. All three scored 0, which favors `MT-planned` in condition 2. Without these three pairs the difference is +44.0 [+27.7, +60.1]. They do not touch conditions 1 and 3.
+
+**Sessions that do not build score 0, and there were many more than in Amendment 28.** At the end 7 of 36 did not build in `MT-planned`, 15 in `A4` and 26 in `A3-8K-own`, against 0, 2 and 13.
+- **They are the models' work, not a scorer fault.** Each has compiler output. In 29 the module builds but the hidden tests do not, because a name or a signature is missing or differs; three of these are the sessions that ended early. In 17 the module's own code does not compile. In 2 a new file has the wrong package name. Every missing or mismatched name in those outputs was looked up, and each is declared, with its signature, in a turn or an initial file. The rule tests check every name, but not the signatures. Each task's reference solution builds and passes its hidden tests on this commit.
+- **They make the lead over `A4` larger.** Over the sessions that built, the difference is +17.3 [+10.8, +23.5] on 10 tasks. The two tasks left out are `b04-water-reads`, where no `MT-planned` session built (−37.1 points in the reading), and `c03-wine-cellar`, where no `A4` session built (+86.8). This was computed afterwards, and it compares different sessions, so it is only an indication.
+- **By task,** `MT-planned` is ahead of `A4` on 11 of 12. It is behind on `b04-water-reads`, where none of its three sessions built and two of `A4`'s did.
+- **Hidden tests failed by every session that built,** in all schemes: 47 of 517, kept as possible task defects (Amendment 11). By task: `b04` 12 (2 sessions built), `a04` 10 (5), `b02` 5 (2), `c04` 5 (7), `c02` 4 (8), `a03` 3 (5), `b03` 3 (3), `a01` 2 (6), `b01` 2 (5), `c01` 1 (6), `a02` and `c03` none. They lower every scheme's score alike.
+
+**Seen during the run.** The program prints each session's score as it ends. A progress check at 05:52 UTC, with 82 rows written, showed four of those lines. Nothing was changed after it.
+
+**The change for cut edge calls** acted in all three schemes, and more often in the baselines: at least 17 calls in 6 `MT-planned` sessions, 40 in 12 `A4` sessions and 37 in 11 `A3-8K-own` sessions. The ledger shows such a call only when the next edge prompt grew by less than half of the cut output, so these are lower bounds. It keeps a session going that the library would end, so it does not favor `MT-planned`. In the 12 session pairs with no length stop on either side, the lead over `A4` is +37.0 points, on 7 tasks. This was computed afterwards.
+
+**A correction to the limit on length stops.** The limit above describes buffered model calls, which every agent in this harness uses. In the library's default streaming mode, any length-stopped response ends the reply with an error, with or without a tool call, and it did so in Amendment 28's build too. On the edge, Main Thread then fails over to the cloud. In this run 35 of `MT-planned`'s edge main calls, in 17 of its 36 sessions, stopped on their length limit. So the run does not show what Main Thread scores or costs in that mode.
+
+**What follows,** as set above: the proposal stays the graduation of all three packages, and the result goes on #326 with the limits above.
